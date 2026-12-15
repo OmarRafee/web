@@ -57,7 +57,7 @@ export default function Dashboard() {
     let active = true;
     setAdminAccess('checking');
     void supabase?.from('organization_users').select('organization_id')
-      .eq('user_id', session.user.id).eq('role', 'owner').eq('status', 'active').limit(1)
+      .eq('user_id', session.user.id).in('role', ['owner','manager','branch_manager','receptionist','trainer','nutritionist','accountant']).eq('status', 'active').limit(1)
       .then(({ data }) => { if (active) setAdminAccess(data?.length ? 'owner' : 'denied'); });
     return () => { active = false; };
   }, [session]);
