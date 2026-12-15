@@ -49,7 +49,7 @@ export default function MemberPortal({session}:{session:Session}){
  const attendanceDays=new Set(attendance.filter(x=>x.event_type==='check_in').map(x=>new Date(x.occurred_at).toDateString()));
  const pct=occupancy?.capacity?Math.min(100,Math.round(occupancy.inside_count/occupancy.capacity*100)):null;
  function msg(s:string,e=false){setNotice(e?'':s);setError(e?s:'');}
- async function run(fn:()=>Promise<any>,success:string){setBusy(true);msg('');const r=await fn();setBusy(false);if(r?.error)msg(r.error.message,true);else{msg(success);await load();}}
+ async function run(fn:()=>any,success:string){setBusy(true);msg('');const r=await fn();setBusy(false);if(r?.error)msg(r.error.message,true);else{msg(success);await load();}}
  async function link(){setBusy(true);const r=await supabase.rpc('link_member_with_code',{p_code:code.trim().toUpperCase()});setBusy(false);if(r.error)msg(r.error.message,true);else{setCode('');msg('Gym membership linked.');await load();}}
  async function signOut(){await supabase.auth.signOut();}
  const card=(title:string,children:any)=><section style={box}><h2 style={{fontSize:18,margin:'0 0 14px',color:'#203329'}}>{title}</h2>{children}</section>;
