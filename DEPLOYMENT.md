@@ -1,0 +1,1 @@
+The GitHub Actions Pages workflow is configured in `.github/workflows/deploy.yml`. Enable GitHub Pages with the GitHub Actions source in repository Settings → Pages before the deploy job can publish the site.
