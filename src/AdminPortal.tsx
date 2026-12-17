@@ -8,7 +8,7 @@ type Member = { id: string; member_number: string; first_name: string; last_name
 type Branch = { id: string; organization_id: string; name: string; capacity: number | null };
 type Plan = { id: string; name: string; duration_days: number; price_minor: number; currency: string; description: string | null; is_active: boolean; guest_passes_per_period: number; freeze_days_per_period: number };
 type Visit = { id: string; member_id: string; branch_id: string; event_type: string; source: string; occurred_at: string; members: { first_name: string; last_name: string; member_number: string } | null; branches: { name: string } | null };
-type Invitation = { id: string; guest_name: string; guest_email: string | null; guest_phone: string | null; visit_on: string; status: string; members: { first_name: string; last_name: string; member_number: string } | null };
+type Invitation = { id: string; guest_name: string; guest_phone: string | null; visit_on: string; status: string; members: { first_name: string; last_name: string; member_number: string } | null };
 type Feedback = { id: string; category: string; rating: number; message: string; status: string; created_at: string; members: { first_name: string; last_name: string; member_number: string } | null };
 type ClassItem = { id: string; title: string; class_type_id: string; trainer_id: string | null; branch_id: string; starts_at: string; ends_at: string; status: string; capacity: number };
 type ClassType = { id: string; name: string };
@@ -34,7 +34,7 @@ export default function Dashboard() {
   const [search, setSearch] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'signup' | 'member-signup'>('login');
   const [adminAccess, setAdminAccess] = useState<'checking' | 'owner' | 'denied'>('checking');
-  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminPhone, setNewAdminPhone] = useState('');
   const [guestInvitesEnabled, setGuestInvitesEnabled] = useState(false);
   const [guestInviteLimit, setGuestInviteLimit] = useState(1);
   const [passMode, setPassMode] = useState<'qr' | 'nfc' | 'both'>('qr');
@@ -96,7 +96,7 @@ export default function Dashboard() {
       supabase.from('attendance_events').select('id', { count: 'exact', head: true }).eq('event_type', 'check_in'),
       supabase.from('attendance_events').select('id,member_id,branch_id,event_type,source,occurred_at,members(first_name,last_name,member_number),branches(name)').order('occurred_at', { ascending: false }).limit(20),
       supabase.from('classes').select('id,title,class_type_id,trainer_id,branch_id,starts_at,ends_at,status,capacity').order('starts_at', { ascending: false }).limit(100),
-      supabase.from('member_invitations').select('id,guest_name,guest_email,guest_phone,visit_on,status,members(first_name,last_name,member_number)').gte('visit_on', new Date().toISOString().slice(0,10)).order('visit_on').limit(100),
+      supabase.from('member_invitations').select('id,guest_name,guest_phone,visit_on,status,members(first_name,last_name,member_number)').gte('visit_on', new Date().toISOString().slice(0,10)).order('visit_on').limit(100),
       supabase.from('class_types').select('id,name').order('name'),
       supabase.from('trainers').select('id,display_name,branch_id,status,bio,qualifications,specialties').eq('status', 'active').order('display_name'),
       supabase.from('member_feedback').select('id,category,rating,message,status,created_at,members(first_name,last_name,member_number)').order('created_at',{ascending:false}).limit(100),
@@ -149,12 +149,12 @@ export default function Dashboard() {
 
   async function grantAdmin(event: FormEvent) {
     event.preventDefault();
-    if (!supabase || !branches[0] || !newAdminEmail.trim()) return;
+    if (!supabase || !branches[0] || !newAdminPhone.trim()) return;
     setBusy(true);
-    const { error } = await supabase.rpc('grant_gym_admin', { p_organization_id: branches[0].organization_id, p_email: newAdminEmail.trim() });
+    const { error } = await supabase.rpc('grant_gym_admin_by_phone', { p_organization_id: branches[0].organization_id, p_phone: newAdminPhone.trim().replace(/[\s()-]/g, '') });
     setBusy(false);
-    setNotice(error ? { kind: 'bad', text: error.message.includes('ACCOUNT_NOT_FOUND') ? 'That email must create a GymOS login first.' : error.message } : { kind: 'good', text: 'Owner access granted to the existing account.' });
-    if (!error) setNewAdminEmail('');
+    setNotice(error ? { kind: 'bad', text: error.message.includes('ACCOUNT_NOT_FOUND') ? 'That mobile number must create a GymOS account first.' : error.message } : { kind: 'good', text: 'Owner access granted to the existing account.' });
+    if (!error) setNewAdminPhone('');
   }
 
   async function savePlan(plan: Plan) {
@@ -282,14 +282,16 @@ export default function Dashboard() {
       }
       return;
     }
+    const phone = identifier.replace(/[^\d+]/g, '');
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) { setBusy(false); setNotice({ kind: 'bad', text: 'Enter your mobile number in international format, for example +2010XXXXXXXX.' }); return; }
     const result = authMode === 'login'
-      ? (/^\+[1-9]\d{7,14}$/.test(identifier.replace(/[^\d+]/g, ''))
-          ? await supabase.auth.signInWithPassword({ phone: identifier.replace(/[^\d+]/g, ''), password })
-          : { data: { session: null }, error: { message: 'Enter your mobile number in international format, for example +2010XXXXXXXX.' } } as any)
-      : await supabase.auth.signUp({ email: identifier.toLowerCase(), password });
+      ? await supabase.auth.signInWithPassword({ phone, password })
+      : await supabase.auth.signUp({ phone, password });
     if (result.error) setNotice({ kind: 'bad', text: result.error.message });
-    else if (authMode === 'signup' && !result.data.session) setNotice({ kind: 'good', text: 'Check your email to confirm your staff account. An organization owner must then assign your staff role.' });
-    else setNotice(null);
+    else if (authMode === 'signup') {
+      setMemberSignupPhone(phone); setMemberSignupOtp(''); setRecoveryStep('member-signup-otp');
+      setNotice({ kind: 'good', text: 'A verification code was sent to your mobile number. Verify it to finish creating your account.' });
+    } else setNotice(null);
     setBusy(false);
   }
 
@@ -305,7 +307,7 @@ export default function Dashboard() {
     setAuthMode('login');
     setRecoveryStep('idle');
     setPassword('');
-    setNotice({ kind: 'good', text: 'Mobile verified. GymOS is now matching your number to your gym membership automatically.' });
+    setNotice({ kind: 'good', text: 'Mobile number verified. Your GymOS account is ready.' });
   }
 
   async function startPasswordRecovery() {
@@ -506,7 +508,7 @@ export default function Dashboard() {
       setNotice({ kind: 'bad', text: error.message });
       return;
     }
-    setNotice({ kind: 'good', text: `${member.first_name} ${member.last_name}: access status is now ${data.status}. Existing app links were revoked when access was disabled. After restoring access, the member can verify the same email or phone again to reconnect automatically.` });
+    setNotice({ kind: 'good', text: `${member.first_name} ${member.last_name}: access status is now ${data.status}. Existing app links were revoked when access was disabled. After restoring access, the member can verify the same mobile number again to reconnect automatically.` });
     await refresh();
   }
   async function resetMemberPassword(member: Member, nextPassword: string) {
@@ -582,7 +584,7 @@ export default function Dashboard() {
   if (!session) return <main className="center"><form className="auth-card" onSubmit={signIn}>
     <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p>
     <h1>{authMode === 'login' ? 'Welcome back' : authMode === 'member-signup' ? 'Create your member account' : 'Create a staff login'}</h1>
-    <p className="muted">{authMode === 'member-signup' ? 'Use the same mobile number saved by your gym. Verify it once by SMS and GymOS will connect your membership automatically.' : authMode === 'signup' ? 'Create a staff login with your email. A gym owner must assign your staff role.' : 'Members sign in with their mobile number and password. Staff can continue using their email.'}</p>
+    <p className="muted">{authMode === 'member-signup' ? 'Use the mobile number saved by your gym. Verify it by SMS and GymOS will connect your membership automatically.' : authMode === 'signup' ? 'Create an account using your mobile number. A gym owner can then assign your staff role.' : 'Sign in using your mobile number and password.'}</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     {recoveryStep === 'member-signup-otp' ? <>
       <p className="muted">Enter the verification code sent to {memberSignupPhone}.</p>
@@ -694,7 +696,7 @@ export default function Dashboard() {
         {plans.map(plan => <div className="mini-row" key={plan.id}><span><strong>{plan.name}</strong><small>{plan.duration_days} days · {plan.description}</small></span><label>{plan.currency}<input aria-label={`${plan.name} price`} type="number" min="0" step="1" value={plan.price_minor / 100} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, price_minor: Math.max(0, Math.round(Number(e.target.value || 0) * 100)) } : row))} /></label><label>Guest passes<input aria-label={`${plan.name} guest passes`} type="number" min="0" max="100" step="1" value={plan.guest_passes_per_period} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, guest_passes_per_period: Math.max(0, Number(e.target.value || 0)) } : row))} /></label><label>Freeze days<input aria-label={`${plan.name} freeze days`} type="number" min="0" max="365" step="1" value={plan.freeze_days_per_period} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, freeze_days_per_period: Math.max(0, Number(e.target.value || 0)) } : row))} /></label><button className="button secondary" disabled={busy} onClick={() => void savePlan(plan)}>Save</button></div>)}
       </section>
       <section className="panel table-panel"><h2>Admin accounts</h2><p>Only a gym owner can grant another owner access. The person must sign up first.</p>
-        <form onSubmit={grantAdmin} className="form-grid"><label>Existing GymOS account email<input type="email" required value={newAdminEmail} onChange={e => setNewAdminEmail(e.target.value)} /></label><button className="button primary" disabled={busy}>{busy ? 'Updating…' : 'Grant owner access'}</button></form>
+        <form onSubmit={grantAdmin} className="form-grid"><label>Existing GymOS account mobile number<input type="tel" inputMode="tel" autoComplete="tel" required value={newAdminPhone} onChange={e => setNewAdminPhone(e.target.value)} placeholder="+2010XXXXXXXX" /></label><button className="button primary" disabled={busy}>{busy ? 'Updating…' : 'Grant owner access'}</button></form>
       </section>
       <section className="panel table-panel"><h2>Current pilot data</h2><p>All displayed metrics are fetched from Supabase. Seed records are synthetic.</p><div className="mini-row"><span><strong>Supabase project</strong><small>GymOS · Frankfurt</small></span><b>Connected</b></div><div className="mini-row"><span><strong>Branch</strong><small>{branches[0]?.name ?? 'No branch in your scope'}</small></span><b>{branches.length}</b></div></section>
     </div>}
