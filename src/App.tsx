@@ -54,6 +54,7 @@ export default function App() {
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,current)=>{
       setSession(current);
       if(event==='PASSWORD_RECOVERY') setRecoveryMode(true);
+      if(event==='SIGNED_OUT') setRecoveryMode(false);
     });
     return ()=>subscription.unsubscribe();
   },[]);
