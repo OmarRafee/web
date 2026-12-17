@@ -106,7 +106,18 @@ export default function OperationsPortal({ branches, members, trainers, plans, u
       base.setDate(base.getDate() + 7);
       patch = { ...patch, status: 'frozen', ends_at: base.toISOString(), freeze_from: now.toISOString(), freeze_until: new Date(now.getTime() + 7 * 86400000).toISOString() };
     } else if (action === 'resume') {
-      patch = { ...patch, status: 'active', freeze_from: null, freeze_until: null };
+      const freezeStart = item.freeze_from ? new Date(item.freeze_from) : null;
+      const freezeEnd = item.freeze_until ? new Date(item.freeze_until) : null;
+      const plannedDays = freezeStart && freezeEnd
+        ? Math.max(1, Math.ceil((freezeEnd.getTime() - freezeStart.getTime()) / 86400000))
+        : 0;
+      const elapsedDays = freezeStart && plannedDays
+        ? Math.min(plannedDays, Math.max(1, Math.ceil((now.getTime() - freezeStart.getTime()) / 86400000)))
+        : plannedDays;
+      const unusedDays = Math.max(0, plannedDays - elapsedDays);
+      const resumedEnd = new Date(item.ends_at);
+      resumedEnd.setDate(resumedEnd.getDate() - unusedDays);
+      patch = { ...patch, status: 'active', ends_at: resumedEnd.toISOString(), freeze_from: null, freeze_until: null };
     } else {
       patch.status = 'cancelled';
     }
