@@ -447,7 +447,7 @@ export default function Dashboard() {
       return;
     }
     setBusy(true);
-    const { error } = await supabase.from('members').update({ phone, phone_normalized: normalized }).eq('id', member.id);
+    const { error } = await supabase.from('members').update({ phone }).eq('id', member.id);
     setBusy(false);
     setNotice(error
       ? { kind: 'bad', text: error.message.includes('members_org_phone_normalized_unique') ? 'This mobile number is already assigned to another member in this gym.' : error.message }
