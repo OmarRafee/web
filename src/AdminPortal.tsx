@@ -295,13 +295,16 @@ export default function Dashboard() {
     setBusy(true);
     setNotice(null);
     try {
-      const normalizedPhone = normalizeEgyptianPhone(phone);
-      if (!/^\\+[1-9]\\d{7,14}$/.test(normalizedPhone)) {
-        setNotice({ kind: 'bad', text: 'Enter a valid Egyptian mobile number (010XXXXXXXX) or international number (+2010XXXXXXXX).' });
+      if (phone.includes('@')) {
+        const emailLogin = await supabase.auth.signInWithPassword({ email: phone.trim(), password });
+        if (emailLogin.error) setNotice({ kind: 'bad', text: 'Incorrect email or password.' });
         return;
       }
-      // New website member accounts use Supabase Email/Password internally.
-      // Existing staff/legacy accounts remain compatible through phone/password fallback.
+      const normalizedPhone = normalizeEgyptianPhone(phone);
+      if (!/^\\+[1-9]\\d{7,14}$/.test(normalizedPhone)) {
+        setNotice({ kind: 'bad', text: 'Enter a valid Egyptian mobile number or your existing admin email address.' });
+        return;
+      }
       const emailLogin = await supabase.auth.signInWithPassword({
         email: memberLoginEmail(normalizedPhone),
         password,
@@ -309,7 +312,7 @@ export default function Dashboard() {
       if (emailLogin.error) {
         const legacyLogin = await supabase.auth.signInWithPassword({ phone: normalizedPhone, password });
         if (legacyLogin.error) {
-          setNotice({ kind: 'bad', text: 'Incorrect mobile number or password. If your account is new, ask gym reception to create and activate it.' });
+          setNotice({ kind: 'bad', text: 'Incorrect mobile number or password. New member accounts must be created by gym staff and approved by an administrator.' });
           return;
         }
       }
@@ -600,10 +603,10 @@ export default function Dashboard() {
   if (!session) return <main className="center"><form className="auth-card" onSubmit={signIn}>
     <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p>
     <h1>Welcome back</h1>
-    <p className="muted">Sign in using the mobile number registered by your gym and your password. New member accounts are created by gym staff and activated by an administrator. No SMS or verification code is required.</p>
+    <p className="muted">Sign in using your registered mobile number or existing admin email, plus your password. New member accounts are created by gym staff and activated by an administrator. No SMS or verification code is required.</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
-    <label>Mobile number
-      <input type="tel" inputMode="tel" autoComplete="tel" required value={phone} onChange={e => setPhone(e.target.value)} placeholder="010XXXXXXXX" />
+    <label>Mobile number or admin email
+      <input type="text" autoComplete="username" required value={phone} onChange={e => setPhone(e.target.value)} placeholder="010XXXXXXXX or admin email" />
     </label>
     <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></label>
     <button type="submit" className="button primary" disabled={busy} aria-disabled={busy}>{busy ? 'Please wait…' : 'Sign in'}</button>
