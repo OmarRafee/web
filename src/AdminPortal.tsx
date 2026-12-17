@@ -187,7 +187,7 @@ export default function Dashboard() {
       setNotice({ kind: 'bad', text: data?.message || data?.error || error?.message || 'Could not create the owner login.' });
       return;
     }
-    setNotice({ kind: 'good', text: \`Owner phone login created for \${data.phone}. You can now sign in with that number and the password you set.\` });
+    setNotice({ kind: 'good', text: `Owner phone login created for ${data.phone}. You can now sign in with that number and the password you set.` });
     setNewAdminPassword('');
   }
 
