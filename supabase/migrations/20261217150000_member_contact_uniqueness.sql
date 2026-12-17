@@ -33,4 +33,5 @@ alter table public.member_user_links
 
 alter table public.members
   add constraint members_phone_e164_check
-  check (phone is null or phone ~ '^\\+[1-9][0-9]{7,14}$');
+  check (phone is null or phone ~ '^\+[1-9][0-9]{7,14});
+);
