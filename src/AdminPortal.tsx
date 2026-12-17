@@ -9,7 +9,7 @@ type Plan = { id: string; name: string; duration_days: number; price_minor: numb
 type Visit = { id: string; member_id: string; branch_id: string; event_type: string; source: string; occurred_at: string; members: { first_name: string; last_name: string; member_number: string } | null; branches: { name: string } | null };
 type Invitation = { id: string; guest_name: string; guest_email: string | null; guest_phone: string | null; visit_on: string; status: string; members: { first_name: string; last_name: string; member_number: string } | null };
 type Feedback = { id: string; category: string; rating: number; message: string; status: string; created_at: string; members: { first_name: string; last_name: string; member_number: string } | null };
-type ClassItem = { id: string; title: string; starts_at: string; ends_at: string; status: string; capacity: number };
+type ClassItem = { id: string; title: string; class_type_id: string; trainer_id: string | null; branch_id: string; starts_at: string; ends_at: string; status: string; capacity: number };
 type ClassType = { id: string; name: string };
 type Trainer = { id: string; display_name: string; branch_id: string };
 type Notice = { kind: 'good' | 'bad'; text: string } | null;
@@ -42,6 +42,7 @@ export default function Dashboard() {
   const [form, setForm] = useState({ first_name: '', last_name: '', email: '', member_number: '', external_member_id: '', plan_id: '' });
   const [inbodyForm, setInbodyForm] = useState({ member_id: '', weight: '', height: '', bmi: '', bodyFat: '', fatMass: '', muscle: '', skeletalMuscle: '', water: '', protein: '', minerals: '', waistHip: '', visceral: '', ecw: '', bmr: '', score: '', targetWeight: '', weightControl: '', fatControl: '', muscleControl: '', leanRightArm: '', leanLeftArm: '', leanTrunk: '', leanRightLeg: '', leanLeftLeg: '', fatRightArm: '', fatLeftArm: '', fatTrunk: '', fatRightLeg: '', fatLeftLeg: '', reportNotes: '', visible: true });
   const [classForm, setClassForm] = useState({ title: '', class_type_id: '', trainer_id: '', starts_at: '', ends_at: '', capacity: 16 });
+  const [editingClassId, setEditingClassId] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState({ title: '', body: '' });
   const [announcementHours, setAnnouncementHours] = useState(24);
 
@@ -82,7 +83,7 @@ export default function Dashboard() {
       supabase.from('attendance_events').select('id', { count: 'exact', head: true }).eq('event_type', 'check_in').gte('occurred_at', startOfDay.toISOString()),
       supabase.from('attendance_events').select('id', { count: 'exact', head: true }).eq('event_type', 'check_in'),
       supabase.from('attendance_events').select('id,member_id,branch_id,event_type,source,occurred_at,members(first_name,last_name,member_number),branches(name)').order('occurred_at', { ascending: false }).limit(20),
-      supabase.from('classes').select('id,title,starts_at,ends_at,status,capacity').eq('status', 'scheduled').gte('starts_at', new Date().toISOString()).order('starts_at').limit(20),
+      supabase.from('classes').select('id,title,class_type_id,trainer_id,branch_id,starts_at,ends_at,status,capacity').order('starts_at', { ascending: false }).limit(100),
       supabase.from('member_invitations').select('id,guest_name,guest_email,guest_phone,visit_on,status,members(first_name,last_name,member_number)').gte('visit_on', new Date().toISOString().slice(0,10)).order('visit_on').limit(100),
       supabase.from('class_types').select('id,name').order('name'),
       supabase.from('trainers').select('id,display_name,branch_id').eq('status', 'active').order('display_name'),
@@ -179,26 +180,64 @@ export default function Dashboard() {
     if (!error) setAnnouncement({ title: '', body: '' });
   }
 
-  async function createClass(event: FormEvent) {
+  async function saveClass(event: FormEvent) {
     event.preventDefault();
     const branch = branches[0];
     const start = new Date(classForm.starts_at);
     const end = new Date(classForm.ends_at);
-    if (!supabase || !branch || !classForm.class_type_id || !classForm.title.trim() || !Number.isFinite(+start) || !Number.isFinite(+end) || end <= start) {
-      setNotice({ kind: 'bad', text: 'Choose a class type, title, and valid start/end times.' }); return;
+    if (!supabase || !branch || !classForm.class_type_id || !classForm.title.trim() || !Number.isFinite(+start) || !Number.isFinite(+end) || end <= start || !Number.isInteger(Number(classForm.capacity)) || Number(classForm.capacity) < 1) {
+      setNotice({ kind: 'bad', text: 'Choose a class type, title, valid start/end times, and capacity.' }); return;
     }
     setBusy(true);
-    const { error } = await supabase.from('classes').insert({
-      organization_id: branch.organization_id, branch_id: branch.id,
+    const values = {
       class_type_id: classForm.class_type_id, trainer_id: classForm.trainer_id || null,
       title: classForm.title.trim(), starts_at: start.toISOString(), ends_at: end.toISOString(),
-      capacity: Math.max(1, Math.round(classForm.capacity)), booking_opens_at: new Date().toISOString(), booking_closes_at: start.toISOString(),
-    });
+      capacity: Math.max(1, Math.round(classForm.capacity)),
+    };
+    const result = editingClassId
+      ? await supabase.from('classes').update(values).eq('id', editingClassId)
+      : await supabase.from('classes').insert({
+          organization_id: branch.organization_id, branch_id: branch.id, ...values,
+          booking_opens_at: new Date().toISOString(), booking_closes_at: start.toISOString(),
+        });
     setBusy(false);
-    if (error) { setNotice({ kind: 'bad', text: error.message }); return; }
-    setNotice({ kind: 'good', text: 'Class scheduled and available for member reservations.' });
+    if (result.error) { setNotice({ kind: 'bad', text: result.error.message }); return; }
+    setNotice({ kind: 'good', text: editingClassId ? 'Class updated.' : 'Class scheduled and available for member reservations.' });
+    setEditingClassId(null);
     setClassForm({ title: '', class_type_id: '', trainer_id: '', starts_at: '', ends_at: '', capacity: 16 });
     await refresh();
+  }
+
+  function editClass(item: ClassItem) {
+    const localDateTime = (value: string) => {
+      const date = new Date(value);
+      const offset = date.getTimezoneOffset();
+      return new Date(date.getTime() - offset * 60_000).toISOString().slice(0, 16);
+    };
+    setEditingClassId(item.id);
+    setClassForm({
+      title: item.title, class_type_id: item.class_type_id, trainer_id: item.trainer_id || '',
+      starts_at: localDateTime(item.starts_at), ends_at: localDateTime(item.ends_at), capacity: item.capacity,
+    });
+    setNotice(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function deleteClass(item: ClassItem) {
+    if (!supabase || !window.confirm(`Cancel “${item.title}”? It will be hidden from member class listings while its history is retained.`)) return;
+    setBusy(true);
+    const { error } = await supabase.from('classes').update({ status: 'cancelled' }).eq('id', item.id);
+    setBusy(false);
+    setNotice(error
+      ? { kind: 'bad', text: error.message }
+      : { kind: 'good', text: 'Class cancelled. Its booking history has been retained.' });
+    if (!error) {
+      if (editingClassId === item.id) {
+        setEditingClassId(null);
+        setClassForm({ title: '', class_type_id: '', trainer_id: '', starts_at: '', ends_at: '', capacity: 16 });
+      }
+      await refresh();
+    }
   }
 
   async function signIn(event: FormEvent) {
@@ -342,16 +381,16 @@ export default function Dashboard() {
     {activePage === 'feedback' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Member feedback</h2><p>Ratings and comments submitted in the member app.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>TOPIC</th><th>RATING</th><th>COMMENT</th><th>RECEIVED</th><th>STATUS</th></tr></thead><tbody>{feedbackRows.map(row=><tr key={row.id}><td>{row.members ? `${row.members.first_name} ${row.members.last_name} · ${row.members.member_number}` : 'Member'}</td><td>{row.category}</td><td>{'★'.repeat(row.rating)}</td><td>{row.message}</td><td>{new Date(row.created_at).toLocaleString()}</td><td><select aria-label="Feedback status" value={row.status} onChange={e => void updateFeedbackStatus(row,e.target.value)}><option value="new">New</option><option value="reviewed">Reviewed</option><option value="closed">Closed</option></select></td></tr>)}{!feedbackRows.length&&<tr><td colSpan={6} className="empty">No member feedback received yet.</td></tr>}</tbody></table></div></section>}
     {activePage === 'classes' && <section className="panel table-panel">
       <div className="panel-heading"><div><h2>Classes and reservations</h2><p>Publish a schedule; members can reserve from their app.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div>
-      <form onSubmit={createClass} className="form-grid">
+      <form onSubmit={saveClass} className="form-grid">
         <label>Class name<input required value={classForm.title} onChange={e => setClassForm({ ...classForm, title: e.target.value })} placeholder="Strength & Conditioning" /></label>
         <label>Class type<select required value={classForm.class_type_id} onChange={e => setClassForm({ ...classForm, class_type_id: e.target.value })}><option value="">Choose type</option>{classTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label>
         <label>Coach<select value={classForm.trainer_id} onChange={e => setClassForm({ ...classForm, trainer_id: e.target.value })}><option value="">No coach selected</option>{trainers.filter(trainer => trainer.branch_id === branches[0]?.id).map(trainer => <option key={trainer.id} value={trainer.id}>{trainer.display_name}</option>)}</select></label>
         <label>Starts at<input type="datetime-local" required value={classForm.starts_at} onChange={e => setClassForm({ ...classForm, starts_at: e.target.value })} /></label>
         <label>Ends at<input type="datetime-local" required value={classForm.ends_at} onChange={e => setClassForm({ ...classForm, ends_at: e.target.value })} /></label>
         <label>Capacity<input type="number" min="1" max="500" required value={classForm.capacity} onChange={e => setClassForm({ ...classForm, capacity: Number(e.target.value) })} /></label>
-        <button className="button primary" disabled={busy || !branches.length || !classTypes.length}>{busy ? 'Publishing…' : 'Publish class'}</button>
+        <button className="button primary" disabled={busy || !branches.length || !classTypes.length}>{busy ? 'Saving…' : editingClassId ? 'Save class changes' : 'Publish class'}</button>{editingClassId && <button type="button" className="button secondary" disabled={busy} onClick={() => { setEditingClassId(null); setClassForm({ title: '', class_type_id: '', trainer_id: '', starts_at: '', ends_at: '', capacity: 16 }); }}>Cancel edit</button>}
       </form>
-      <div className="table-wrap"><table><thead><tr><th>CLASS</th><th>STARTS AT</th><th>ENDS AT</th><th>CAPACITY</th><th>STATUS</th></tr></thead><tbody>{classes.map(c=><tr key={c.id}><td>{c.title}</td><td>{new Date(c.starts_at).toLocaleString()}</td><td>{new Date(c.ends_at).toLocaleTimeString()}</td><td>{c.capacity}</td><td>{c.status}</td></tr>)}{!classes.length&&<tr><td colSpan={5} className="empty">No scheduled classes.</td></tr>}</tbody></table></div>
+      <div className="table-wrap"><table><thead><tr><th>CLASS</th><th>STARTS AT</th><th>ENDS AT</th><th>CAPACITY</th><th>STATUS</th><th>ADMIN ACTIONS</th></tr></thead><tbody>{classes.map(c=><tr key={c.id}><td>{c.title}</td><td>{new Date(c.starts_at).toLocaleString()}</td><td>{new Date(c.ends_at).toLocaleTimeString()}</td><td>{c.capacity}</td><td>{c.status}</td><td><button className="text-button" disabled={busy || c.status !== 'scheduled'} onClick={() => editClass(c)}>Edit</button><button className="text-button" disabled={busy || c.status !== 'scheduled'} onClick={() => void deleteClass(c)}>Delete</button></td></tr>)}{!classes.length&&<tr><td colSpan={6} className="empty">No classes have been created yet.</td></tr>}</tbody></table></div>
     </section>}
     {activePage === 'inbody' && <div className="settings-grid"><section className="panel table-panel"><h2>Record InBody measurement</h2><p>Different devices show different readings; enter every field available. Only owner, manager, and nutritionist roles can save measurements.</p><form onSubmit={saveInBody} className="form-grid"><label>Member<select required value={inbodyForm.member_id} onChange={e => setInbodyForm({ ...inbodyForm, member_id: e.target.value })}><option value="">Choose member</option>{members.map(m => <option key={m.id} value={m.id}>{m.first_name} {m.last_name} · {m.member_number}</option>)}</select></label>{([
       ['weight','Weight (kg)'],['height','Height (cm)'],['bmi','BMI'],['bodyFat','Body fat (%)'],['fatMass','Fat mass (kg)'],['muscle','Muscle mass (kg)'],['skeletalMuscle','Skeletal muscle mass (kg)'],['water','Total body water (L)'],['protein','Protein (kg)'],['minerals','Minerals (kg)'],['waistHip','Waist / hip ratio'],['visceral','Visceral fat level'],['ecw','ECW / TBW ratio'],['bmr','Basal metabolic rate (kcal)'],['score','InBody score'],['targetWeight','Target weight (kg)'],['weightControl','Weight control (kg)'],['fatControl','Fat control (kg)'],['muscleControl','Muscle control (kg)'],
