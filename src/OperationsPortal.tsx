@@ -112,7 +112,7 @@ export default function OperationsPortal({ branches, members, trainers, plans, u
     const { error: updateError } = await supabase.from('memberships').update(patch).eq('id', item.id).eq('branch_id', branch.id);
     if (updateError) { setBusy(false); setError(updateError.message); return; }
     const { error: eventError } = await supabase.from('membership_events').insert({
-      organization_id: branch.organization_id, membership_id: item.id, event_type: action,
+      organization_id: branch.organization_id, membership_id: item.id, event_type: action === 'extend' ? 'renewed' : action === 'freeze' ? 'frozen' : action === 'resume' ? 'resumed' : 'cancelled',
       actor_user_id: userId, reason: action === 'extend' ? 'Admin extended membership by 30 days' : 'Admin updated membership status',
       metadata: { action, days: action === 'extend' ? 30 : action === 'freeze' ? 7 : null }
     });
