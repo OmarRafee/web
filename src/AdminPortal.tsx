@@ -388,7 +388,15 @@ export default function Dashboard() {
         }
         const created = await supabase.functions.invoke('member-self-signup', { body: { phone: normalizedPhone, password } });
         if (created.error || created.data?.error) {
-          setNotice({ kind: 'bad', text: created.data?.message || created.data?.error || created.error?.message || 'Could not create the account.' });
+          let detail = created.data?.message || created.data?.error;
+          if (!detail && created.error) {
+            const response = (created.error as any).context as Response | undefined;
+            if (response && typeof response.clone === 'function') {
+              const payload = await response.clone().json().catch(() => null);
+              detail = payload?.message || payload?.error;
+            }
+          }
+          setNotice({ kind: 'bad', text: detail || created.error?.message || 'Could not create the account.' });
         } else {
           setNotice({ kind: 'good', text: 'Your account request was created. Gym staff must approve it before you can sign in.' });
           setIsSignup(false);
@@ -525,11 +533,44 @@ export default function Dashboard() {
         if (result.error || !result.data) throw new Error(result.error?.message || 'Could not create the member record.');
         memberId = result.data.id;
       }
+      const existingRequest = await supabase.from('member_account_requests')
+        .select('id,status')
+        .eq('organization_id', branches[0].organization_id)
+        .eq('phone_normalized', normalizedDigits)
+        .maybeSingle();
+      if (existingRequest.error) {
+        throw new Error(`Member record ${memberNumber} was created, but its account request could not be checked: ${existingRequest.error.message}`);
+      }
+      if (existingRequest.data?.status === 'pending') {
+        setNotice({ kind: 'good', text: `Member created. An account request already exists for ${displayEgyptianPhone(memberPhone)}. Approve it in Pending account approvals so the client can sign in.` });
+        setForm({ first_name: '', last_name: '', phone: '', initial_password: '', member_number: '', external_member_id: '', plan_id: '' });
+        setShowForm(false);
+        await refresh();
+        return;
+      }
+      if (existingRequest.data?.status === 'approved') {
+        setNotice({ kind: 'good', text: `Member created. The account for ${displayEgyptianPhone(memberPhone)} is already approved and can sign in.` });
+        setForm({ first_name: '', last_name: '', phone: '', initial_password: '', member_number: '', external_member_id: '', plan_id: '' });
+        setShowForm(false);
+        await refresh();
+        return;
+      }
+      if (existingRequest.data?.status === 'rejected') {
+        throw new Error(`Member record ${memberNumber} was created, but a previous account request for this number was rejected. Review the request before creating another login.`);
+      }
       const account = await supabase.functions.invoke('create-member-login', {
         body: { member_id: memberId, password: form.initial_password },
       });
       if (account.error || account.data?.error) {
-        throw new Error(`Member record ${memberNumber} was created, but login creation failed: ${account.data?.message || account.data?.error || account.error?.message || 'Unknown error'}. Open Members and use Create login to retry.`);
+        let detail = account.data?.message || account.data?.error;
+        if (!detail && account.error) {
+          const response = (account.error as any).context as Response | undefined;
+          if (response && typeof response.clone === 'function') {
+            const payload = await response.clone().json().catch(() => null);
+            detail = payload?.message || payload?.error;
+          }
+        }
+        throw new Error(`Member record ${memberNumber} was created, but login creation failed: ${detail || account.error?.message || 'Unknown error'}. Open Members and use Create login to retry.`);
       }
       setNotice({
         kind: 'good',
