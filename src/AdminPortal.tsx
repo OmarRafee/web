@@ -505,7 +505,16 @@ export default function Dashboard() {
     setBusy(false);
   }
 
-  async function signOut() { await supabase?.auth.signOut(); setMembers([]); }
+  async function signOut() {
+    if (!supabase) return;
+    setBusy(true);
+    const { error } = await supabase.auth.signOut({ scope: 'global' });
+    setBusy(false);
+    if (error) { setNotice({ kind: 'bad', text: `Could not sign out: ${error.message}` }); return; }
+    setMembers([]);
+    setSession(null);
+    setNotice(null);
+  }
   async function manageMemberAccess(member: Member, action: 'disable' | 'block' | 'enable' | 'unblock') {
     if (!supabase) return;
     const verb = action === 'disable' ? 'disable' : action === 'block' ? 'block' : 'restore';
