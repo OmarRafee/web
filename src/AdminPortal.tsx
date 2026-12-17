@@ -387,7 +387,7 @@ export default function Dashboard() {
       setShowForm(false);
       const memberId = result.data as string;
       const contactUpdate = await supabase.from('members').update({
-        phone: form.phone.trim(),
+        phone: memberPhone,
         external_member_id: form.external_member_id.trim() || null,
       }).eq('id', memberId);
       if (contactUpdate.error) {
@@ -397,7 +397,7 @@ export default function Dashboard() {
         if (account.error || account.data?.error) {
           setNotice({ kind: 'bad', text: `Member record created, but login creation failed: ${account.data?.message || account.data?.error || account.error?.message || 'Unknown error'}. You can retry after checking the phone number.` });
         } else {
-          setNotice({ kind: 'good', text: `Member created. Login mobile: ${form.phone.trim()} · Temporary password: ${account.data.temporary_password}. Give this password to the member privately. Their account remains pending until an administrator approves it.` });
+          setNotice({ kind: 'good', text: `Member created. Login mobile: ${memberPhone} · Temporary password: ${account.data.temporary_password}. Give this password to the member privately. Their account remains pending until an administrator approves it.` });
         }
       }
       await refresh();
