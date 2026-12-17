@@ -502,7 +502,7 @@ export default function Dashboard() {
       </section>
       <section className="panel table-panel"><h2>Current pilot data</h2><p>All displayed metrics are fetched from Supabase. Seed records are synthetic.</p><div className="mini-row"><span><strong>Supabase project</strong><small>GymOS · Frankfurt</small></span><b>Connected</b></div><div className="mini-row"><span><strong>Branch</strong><small>{branches[0]?.name ?? 'No branch in your scope'}</small></span><b>{branches.length}</b></div></section>
     </div>}
-    {activePage === 'operations' && <OperationsPortal branches={branches} members={members} trainers={trainers} userId={session.user.id} />}
+    {activePage === 'operations' && <OperationsPortal branches={branches} members={members} trainers={trainers} plans={plans} userId={session.user.id} />}
     <p className="disclaimer">Dashboard access is enforced by Supabase Auth and row-level security. Counts are live database queries; seeded rows are synthetic examples, not real gym activity.</p>
     </div></section>
   </main>;
