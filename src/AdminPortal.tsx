@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
 import OperationsPortal from './OperationsPortal';
 
-type Member = { id: string; member_number: string; first_name: string; last_name: string; email: string | null; external_member_id?: string | null; status: string; home_branch_id: string | null };
+type Member = { id: string; member_number: string; first_name: string; last_name: string; email: string | null; phone?: string | null; external_member_id?: string | null; status: string; home_branch_id: string | null };
 type Branch = { id: string; organization_id: string; name: string; capacity: number | null };
 type Plan = { id: string; name: string; duration_days: number; price_minor: number; currency: string; description: string | null; is_active: boolean; guest_passes_per_period: number; freeze_days_per_period: number };
 type Visit = { id: string; member_id: string; branch_id: string; event_type: string; source: string; occurred_at: string; members: { first_name: string; last_name: string; member_number: string } | null; branches: { name: string } | null };
@@ -12,7 +12,7 @@ type Invitation = { id: string; guest_name: string; guest_email: string | null; 
 type Feedback = { id: string; category: string; rating: number; message: string; status: string; created_at: string; members: { first_name: string; last_name: string; member_number: string } | null };
 type ClassItem = { id: string; title: string; class_type_id: string; trainer_id: string | null; branch_id: string; starts_at: string; ends_at: string; status: string; capacity: number };
 type ClassType = { id: string; name: string };
-type Trainer = { id: string; display_name: string; branch_id: string };
+type Trainer = { id: string; display_name: string; branch_id: string; status?: string; bio?: string | null; qualifications?: string | null; specialties?: string[] };
 type Notice = { kind: 'good' | 'bad'; text: string } | null;
 
 export default function Dashboard() {
@@ -27,7 +27,7 @@ export default function Dashboard() {
   const [classTypes, setClassTypes] = useState<ClassType[]>([]);
   const [trainers, setTrainers] = useState<Trainer[]>([]);
   const [stats, setStats] = useState({ activeMemberships: 0, todayCheckins: 0, totalVisits: 0, inside: null as number | null, capacity: null as number | null, occupancyUpdated: '' });
-  const [activePage, setActivePage] = useState<'overview' | 'members' | 'attendance' | 'classes' | 'inbody' | 'invitations' | 'feedback' | 'settings' | 'operations'>('overview');
+  const [activePage, setActivePage] = useState<'overview' | 'members' | 'attendance' | 'classes' | 'inbody' | 'invitations' | 'feedback' | 'settings' | 'operations' | 'coaches'>('overview');
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -40,11 +40,12 @@ export default function Dashboard() {
   const [passMode, setPassMode] = useState<'qr' | 'nfc' | 'both'>('qr');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [form, setForm] = useState({ first_name: '', last_name: '', email: '', member_number: '', external_member_id: '', plan_id: '' });
+  const [form, setForm] = useState({ first_name: '', last_name: '', email: '', phone: '', member_number: '', external_member_id: '', plan_id: '' });
   const [inbodyMode, setInbodyMode] = useState<'manual' | 'import' | 'integration'>('manual');
   const [inbodyImportSummary, setInbodyImportSummary] = useState('');
   const [inbodyForm, setInbodyForm] = useState({ member_id: '', weight: '', height: '', bmi: '', bodyFat: '', fatMass: '', muscle: '', skeletalMuscle: '', water: '', protein: '', minerals: '', waistHip: '', visceral: '', ecw: '', bmr: '', score: '', targetWeight: '', weightControl: '', fatControl: '', muscleControl: '', leanRightArm: '', leanLeftArm: '', leanTrunk: '', leanRightLeg: '', leanLeftLeg: '', fatRightArm: '', fatLeftArm: '', fatTrunk: '', fatRightLeg: '', fatLeftLeg: '', reportNotes: '', visible: true });
   const [classForm, setClassForm] = useState({ title: '', class_type_id: '', trainer_id: '', starts_at: '', ends_at: '', capacity: 16 });
+  const [coachForm, setCoachForm] = useState({ display_name: '', branch_id: '', bio: '', qualifications: '', specialties: '' });
   const [editingClassId, setEditingClassId] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState({ title: '', body: '' });
   const [announcementHours, setAnnouncementHours] = useState(24);
@@ -79,7 +80,7 @@ export default function Dashboard() {
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
     const [memberResult, branchResult, planResult, membershipCount, checkinCount, visitCount, visitResult, classResult, invitationResult, typeResult, trainerResult, feedbackResult] = await Promise.all([
-      supabase.from('members').select('id,member_number,first_name,last_name,email,external_member_id,status,home_branch_id').order('created_at', { ascending: false }).limit(100),
+      supabase.from('members').select('id,member_number,first_name,last_name,email,phone,external_member_id,status,home_branch_id').order('created_at', { ascending: false }).limit(100),
       supabase.from('branches').select('id,organization_id,name,capacity').eq('is_active', true).order('name'),
       supabase.from('membership_plans').select('id,name,description,duration_days,price_minor,currency,is_active,guest_passes_per_period,freeze_days_per_period').eq('is_active', true).order('name'),
       supabase.from('memberships').select('id', { count: 'exact', head: true }).eq('status', 'active').lte('starts_at', new Date().toISOString()).gte('ends_at', new Date().toISOString()),
@@ -89,7 +90,7 @@ export default function Dashboard() {
       supabase.from('classes').select('id,title,class_type_id,trainer_id,branch_id,starts_at,ends_at,status,capacity').order('starts_at', { ascending: false }).limit(100),
       supabase.from('member_invitations').select('id,guest_name,guest_email,guest_phone,visit_on,status,members(first_name,last_name,member_number)').gte('visit_on', new Date().toISOString().slice(0,10)).order('visit_on').limit(100),
       supabase.from('class_types').select('id,name').order('name'),
-      supabase.from('trainers').select('id,display_name,branch_id').eq('status', 'active').order('display_name'),
+      supabase.from('trainers').select('id,display_name,branch_id,status,bio,qualifications,specialties').eq('status', 'active').order('display_name'),
       supabase.from('member_feedback').select('id,category,rating,message,status,created_at,members(first_name,last_name,member_number)').order('created_at',{ascending:false}).limit(100),
     ]);
     const occupancyResult = branchResult.data?.[0]
@@ -273,19 +274,16 @@ export default function Dashboard() {
     });
     if (result.error) setNotice({ kind: 'bad', text: result.error.message });
     else {
-      setForm({ first_name: '', last_name: '', email: '', member_number: '', external_member_id: '', plan_id: '' });
+      setForm({ first_name: '', last_name: '', email: '', phone: '', member_number: '', external_member_id: '', plan_id: '' });
       setShowForm(false);
       const memberId = result.data as string;
-      const externalId = form.external_member_id.trim();
-      const externalResult = externalId
-        ? await supabase.from('members').update({ external_member_id: externalId }).eq('id', memberId)
-        : { error: null };
-      const codeResult = await supabase.functions.invoke('create-member-link-code', { body: { member_id: memberId } });
-      setNotice(externalResult.error
-        ? { kind: 'bad', text: `Member created with ID: ${memberId}, but the external system ID could not be saved: ${externalResult.error.message}` }
-        : codeResult.error
-          ? { kind: 'bad', text: `Member created. ID: ${memberId}. Linking code could not be generated: ${codeResult.error.message}` }
-          : { kind: 'good', text: `Member created. GymOS ID: ${memberId}. External ID: ${externalId || 'not set'}. One-time linking code: ${codeResult.data.code}. Expires in 15 minutes; share privately.` });
+      const contactUpdate = await supabase.from('members').update({
+        phone: form.phone.trim() || null,
+        external_member_id: form.external_member_id.trim() || null,
+      }).eq('id', memberId);
+      setNotice(contactUpdate.error
+        ? { kind: 'bad', text: `Member created, but the phone / external ID could not be saved: ${contactUpdate.error.message}` }
+        : { kind: 'good', text: 'Member created. They can create or sign in to their account using this same email or phone, verify it with an OTP, and GymOS will link them automatically. No linking code is needed.' });
       await refresh();
     }
     setBusy(false);
@@ -381,14 +379,6 @@ export default function Dashboard() {
   }
 
   async function signOut() { await supabase?.auth.signOut(); setMembers([]); }
-  async function createLinkCode(memberId: string) {
-    if (!supabase) return;
-    const { data, error } = await supabase.functions.invoke('create-member-link-code', { body: { member_id: memberId } });
-    setNotice(error
-      ? { kind: 'bad', text: error.message }
-      : { kind: 'good', text: `Member ID: ${memberId} · One-time linking code: ${data.code} · Expires in 15 minutes. Share privately; the member enters it in Link membership in the app.` });
-  }
-
   async function manageMemberAccess(member: Member, action: 'disable' | 'block' | 'enable' | 'unblock') {
     if (!supabase) return;
     const verb = action === 'disable' ? 'disable' : action === 'block' ? 'block' : 'restore';
@@ -406,6 +396,43 @@ export default function Dashboard() {
     setNotice({ kind: 'good', text: `${member.first_name} ${member.last_name}: access status is now ${data.status}. Existing app links were revoked when access was disabled. Generate a fresh code after restoring access.` });
     await refresh();
   }
+  async function saveCoach(event: FormEvent) {
+    event.preventDefault();
+    if (!supabase || !coachForm.branch_id || !coachForm.display_name.trim()) return;
+    setBusy(true);
+    const { data, error } = await supabase.functions.invoke('manage-coaches', {
+      body: {
+        action: 'add',
+        branch_id: coachForm.branch_id,
+        display_name: coachForm.display_name.trim(),
+        bio: coachForm.bio.trim(),
+        qualifications: coachForm.qualifications.trim(),
+        specialties: coachForm.specialties.split(',').map(value => value.trim()).filter(Boolean),
+      },
+    });
+    setBusy(false);
+    if (error || data?.error) {
+      setNotice({ kind: 'bad', text: data?.error || error?.message || 'Could not add coach.' });
+      return;
+    }
+    setCoachForm({ display_name: '', branch_id: '', bio: '', qualifications: '', specialties: '' });
+    setNotice({ kind: 'good', text: `${data.coach.display_name} added as an active coach.` });
+    await refresh();
+  }
+
+  async function removeCoach(coach: Trainer) {
+    if (!supabase || !window.confirm(`Remove ${coach.display_name} from active coaches? Existing classes and training history will be retained.`)) return;
+    setBusy(true);
+    const { data, error } = await supabase.functions.invoke('manage-coaches', { body: { action: 'remove', trainer_id: coach.id } });
+    setBusy(false);
+    if (error || data?.error) {
+      setNotice({ kind: 'bad', text: data?.error || error?.message || 'Could not remove coach.' });
+      return;
+    }
+    setNotice({ kind: 'good', text: `${coach.display_name} was removed from the active coach list. Historical records were kept.` });
+    await refresh();
+  }
+
   async function recordManualCheckIn(member: Member) {
     if (!supabase || !member.home_branch_id) return;
     const reason = window.prompt(`Manual check-in for ${member.first_name} ${member.last_name}. Add a note (optional):`, 'Front desk check-in');
@@ -443,12 +470,12 @@ export default function Dashboard() {
     ? `${Math.max(0, Math.min(100, Math.round((stats.inside / stats.capacity) * 100)))}%`
     : 'No capacity data';
   return <main className="layout">
-    <aside className="sidebar"><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}{nav('settings','Check-in options','⚙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
+    <aside className="sidebar"><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('coaches','Coaches','♟')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}{nav('settings','Check-in options','⚙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
     <section className="main"><header className="topbar"><span>Workspace <b>/</b> Overview</span><span className="profile">{session.user.email}</span></header><div className="content"><div className="heading"><div><p className="eyebrow">YOUR GYM, AT A GLANCE</p><h1>Good day 👋</h1><p className="muted">A clear view of your members and daily operations.</p></div><button className="button primary" onClick={() => { setNotice(null); setShowForm(!showForm); }}>＋ Add member</button></div>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
-    {showForm && <section className="panel member-form"><div className="panel-heading"><div><h2>Add a member</h2><p>Create the GymOS record, attach a membership, and generate a one-time account-linking code.</p></div><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Close</button></div><form onSubmit={addMember} className="form-grid"><label>First name<input required maxLength={80} value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} /></label><label>Last name<input required maxLength={80} value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} /></label><label>Email (optional)<input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></label><label>GymOS member number (optional)<input maxLength={64} value={form.member_number} onChange={e => setForm({ ...form, member_number: e.target.value })} placeholder="Auto-generated if empty" /></label><label>External system member ID (optional)<input maxLength={120} value={form.external_member_id} onChange={e => setForm({ ...form, external_member_id: e.target.value })} placeholder="ID from your existing gym software" /></label><label>Membership plan<select required value={form.plan_id} onChange={e => setForm({ ...form, plan_id: e.target.value })}><option value="">Use first active plan</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency}</option>)}</select></label><button className="button primary" disabled={busy || !branches.length || !plans.length}>{busy ? 'Creating member…' : 'Create member and link code'}</button></form></section>}
+    {showForm && <section className="panel member-form"><div className="panel-heading"><div><h2>Add a member</h2><p>Create the GymOS record and attach a membership. Members link automatically after verifying the email or phone saved here.</p></div><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Close</button></div><form onSubmit={addMember} className="form-grid"><label>First name<input required maxLength={80} value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} /></label><label>Last name<input required maxLength={80} value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} /></label><label>Email (optional)<input type="email" autoComplete="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></label><label>Phone (international format, e.g. +2010…)<input type="tel" autoComplete="tel" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+2010XXXXXXXX" /></label><label>GymOS member number (optional)<input maxLength={64} value={form.member_number} onChange={e => setForm({ ...form, member_number: e.target.value })} placeholder="Auto-generated if empty" /></label><label>External system member ID (optional)<input maxLength={120} value={form.external_member_id} onChange={e => setForm({ ...form, external_member_id: e.target.value })} placeholder="ID from your existing gym software" /></label><label>Membership plan<select required value={form.plan_id} onChange={e => setForm({ ...form, plan_id: e.target.value })}><option value="">Use first active plan</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency}</option>)}</select></label><button className="button primary" disabled={busy || !branches.length || !plans.length}>{busy ? 'Creating member…' : 'Create member'}</button></form></section>}
     {activePage === 'overview' && <><div className="stats"><article className="panel stat"><span>Members</span><strong>{members.length}</strong><small>Database records visible to your role</small></article><article className="panel stat"><span>Active memberships</span><strong>{activeCount}</strong><small>Active on today’s date</small></article><article className="panel stat"><span>Total visits</span><strong>{stats.totalVisits}</strong><small>All recorded member check-ins</small></article><article className="panel stat"><span>Check-ins today</span><strong>{stats.todayCheckins}</strong><small>Attendance events recorded today</small></article><article className="panel stat"><span>Latest occupancy</span><strong>{liveOccupancy}</strong><small>{stats.occupancyUpdated ? `Feed updated ${new Date(stats.occupancyUpdated).toLocaleTimeString()}` : 'Awaiting the first occupancy snapshot'}</small></article></div><div className="overview-grid"><section className="panel table-panel"><div className="panel-heading"><div><h2>Recent attendance</h2><p>Latest records read from the database.</p></div><button className="button secondary" onClick={() => setActivePage('attendance')}>View all</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>BRANCH</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.slice(0,5).map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id.slice(0,8)}</td><td>{v.branches?.name ?? v.branch_id.slice(0,8)}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>Upcoming classes</h2><p>Scheduled in your permitted organization.</p></div><button className="button secondary" onClick={() => setActivePage('classes')}>View all</button></div>{classes.slice(0,4).map(c=><div className="mini-row" key={c.id}><span><strong>{c.title}</strong><small>{new Date(c.starts_at).toLocaleString()}</small></span><b>{c.capacity} spots</b></div>)}{!classes.length&&<p className="empty">No upcoming classes.</p>}</section></div></>}
-    {activePage === 'members' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, email or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>EMAIL</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{m.email || '—'}</td><td><button className="text-button" onClick={() => void createLinkCode(m.id)} disabled={busy || m.status !== 'active'}>Generate code</button><button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section>}
+    {activePage === 'members' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, email or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>EMAIL / PHONE</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{m.email || '—'}<br />{m.phone || '—'}</td><td><span className="muted">Automatic OTP linking</span><button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section>}
     {activePage === 'attendance' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Attendance</h2><p>Database feed. QR scans are one-time and validated server-side.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER ID</th><th>BRANCH ID</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id}</td><td>{v.branches?.name ?? v.branch_id}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section>}
     {activePage === 'invitations' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Guest invitations</h2><p>Upcoming guests registered by members, subject to each gym’s invitation setting.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>GUEST</th><th>CONTACT</th><th>MEMBER HOST</th><th>VISIT DATE</th><th>STATUS</th></tr></thead><tbody>{invitations.map(invite=><tr key={invite.id}><td>{invite.guest_name}</td><td>{invite.guest_email ?? invite.guest_phone ?? '—'}</td><td>{invite.members ? `${invite.members.first_name} ${invite.members.last_name} · ${invite.members.member_number}` : 'Member'}</td><td>{new Date(`${invite.visit_on}T12:00:00`).toLocaleDateString()}</td><td>{invite.status}</td></tr>)}{!invitations.length&&<tr><td colSpan={5} className="empty">No upcoming guest invitations.</td></tr>}</tbody></table></div></section>}
     {activePage === 'feedback' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Member feedback</h2><p>Ratings and comments submitted in the member app.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>TOPIC</th><th>RATING</th><th>COMMENT</th><th>RECEIVED</th><th>STATUS</th></tr></thead><tbody>{feedbackRows.map(row=><tr key={row.id}><td>{row.members ? `${row.members.first_name} ${row.members.last_name} · ${row.members.member_number}` : 'Member'}</td><td>{row.category}</td><td>{'★'.repeat(row.rating)}</td><td>{row.message}</td><td>{new Date(row.created_at).toLocaleString()}</td><td><select aria-label="Feedback status" value={row.status} onChange={e => void updateFeedbackStatus(row,e.target.value)}><option value="new">New</option><option value="reviewed">Reviewed</option><option value="closed">Closed</option></select></td></tr>)}{!feedbackRows.length&&<tr><td colSpan={6} className="empty">No member feedback received yet.</td></tr>}</tbody></table></div></section>}
@@ -464,6 +491,22 @@ export default function Dashboard() {
         <button className="button primary" disabled={busy || !branches.length || !classTypes.length}>{busy ? 'Saving…' : editingClassId ? 'Save class changes' : 'Publish class'}</button>{editingClassId && <button type="button" className="button secondary" disabled={busy} onClick={() => { setEditingClassId(null); setClassForm({ title: '', class_type_id: '', trainer_id: '', starts_at: '', ends_at: '', capacity: 16 }); }}>Cancel edit</button>}
       </form>
       <div className="table-wrap"><table><thead><tr><th>CLASS</th><th>STARTS AT</th><th>ENDS AT</th><th>CAPACITY</th><th>STATUS</th><th>ADMIN ACTIONS</th></tr></thead><tbody>{classes.map(c=><tr key={c.id}><td>{c.title}</td><td>{new Date(c.starts_at).toLocaleString()}</td><td>{new Date(c.ends_at).toLocaleTimeString()}</td><td>{c.capacity}</td><td>{c.status}</td><td><button className="text-button" disabled={busy || c.status !== 'scheduled'} onClick={() => editClass(c)}>Edit</button><button className="text-button" disabled={busy || c.status !== 'scheduled'} onClick={() => void deleteClass(c)}>Delete</button></td></tr>)}{!classes.length&&<tr><td colSpan={6} className="empty">No classes have been created yet.</td></tr>}</tbody></table></div>
+    </section>}
+    {activePage === 'coaches' && <section className="panel table-panel">
+      <div className="panel-heading"><div><h2>Coach management</h2><p>Add coaches to a branch or deactivate them. Deactivation keeps class and personal-training history intact.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div>
+      <form onSubmit={saveCoach} className="form-grid">
+        <label>Coach name<input required maxLength={120} value={coachForm.display_name} onChange={e => setCoachForm({ ...coachForm, display_name: e.target.value })} placeholder="Coach full name" /></label>
+        <label>Branch<select required value={coachForm.branch_id} onChange={e => setCoachForm({ ...coachForm, branch_id: e.target.value })}><option value="">Choose branch</option>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+        <label>Qualifications<input maxLength={500} value={coachForm.qualifications} onChange={e => setCoachForm({ ...coachForm, qualifications: e.target.value })} placeholder="Certificates / experience" /></label>
+        <label>Specialties<input maxLength={500} value={coachForm.specialties} onChange={e => setCoachForm({ ...coachForm, specialties: e.target.value })} placeholder="Strength, HIIT, bodybuilding" /></label>
+        <label style={{ gridColumn: '1 / -1' }}>Bio<textarea rows={3} maxLength={1000} value={coachForm.bio} onChange={e => setCoachForm({ ...coachForm, bio: e.target.value })} /></label>
+        <button className="button primary" disabled={busy || !branches.length}>{busy ? 'Saving…' : 'Add coach'}</button>
+      </form>
+      <h3>Active coaches</h3>
+      <div className="table-wrap"><table><thead><tr><th>COACH</th><th>BRANCH</th><th>QUALIFICATIONS</th><th>SPECIALTIES</th><th>ACTION</th></tr></thead><tbody>
+        {trainers.map(coach => <tr key={coach.id}><td><strong>{coach.display_name}</strong>{coach.bio && <small>{coach.bio}</small>}</td><td>{branches.find(branch => branch.id === coach.branch_id)?.name || '—'}</td><td>{coach.qualifications || '—'}</td><td>{coach.specialties?.join(', ') || '—'}</td><td><button className="text-button" disabled={busy} onClick={() => void removeCoach(coach)}>Remove</button></td></tr>)}
+        {!trainers.length && <tr><td colSpan={5} className="empty">No active coaches yet. Add the first coach above.</td></tr>}
+      </tbody></table></div>
     </section>}
     {activePage === 'inbody' && <div className="settings-grid">
       <section className="panel table-panel"><h2>InBody measurements</h2><p>Choose how measurements enter GymOS. All imported and manually entered results use the existing InBody records and appear in the member portal when shared.</p>
