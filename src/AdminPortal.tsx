@@ -258,7 +258,7 @@ export default function Dashboard() {
     const result = authMode === 'login'
       ? (identifier.includes('@')
           ? await supabase.auth.signInWithPassword({ email: identifier.toLowerCase(), password })
-          : await supabase.auth.signInWithPassword({ phone: identifier.replace(/[^\\d+]/g, ''), password }))
+          : await supabase.auth.signInWithPassword({ phone: identifier.replace(/[^\d+]/g, ''), password }))
       : await supabase.auth.signUp({ email: identifier.toLowerCase(), password });
     if (result.error) setNotice({ kind: 'bad', text: result.error.message });
     else if (authMode === 'signup' && !result.data.session) setNotice({ kind: 'good', text: 'Check your email to confirm your account. An organization owner must then assign your staff role.' });
@@ -270,7 +270,7 @@ export default function Dashboard() {
     if (!supabase || !email.trim()) { setNotice({ kind: 'bad', text: 'Enter the email address or mobile number used for this account.' }); return; }
     setBusy(true);
     const rawIdentifier = email.trim();
-    const identifier = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase() : rawIdentifier.replace(/[^\\d+]/g, '');
+    const identifier = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase() : rawIdentifier.replace(/[^\d+]/g, '');
     if (identifier.includes('@')) {
       const { error } = await supabase.auth.resetPasswordForEmail(identifier.toLowerCase(), { redirectTo: window.location.origin });
       setBusy(false);
@@ -289,7 +289,7 @@ export default function Dashboard() {
   async function verifyPhoneRecovery() {
     if (!supabase || !recoveryOtp.trim()) return;
     setBusy(true);
-    const { error } = await supabase.auth.verifyOtp({ phone: email.trim().replace(/[^\\d+]/g, ''), token: recoveryOtp.trim(), type: 'sms' });
+    const { error } = await supabase.auth.verifyOtp({ phone: email.trim().replace(/[^\d+]/g, ''), token: recoveryOtp.trim(), type: 'sms' });
     setBusy(false);
     if (error) setNotice({ kind: 'bad', text: error.message });
     else { setRecoveryStep('new-password'); setNotice({ kind: 'good', text: 'Number verified. Choose a new password below.' }); }
