@@ -289,9 +289,10 @@ export default function Dashboard() {
   async function verifyPhoneRecovery() {
     if (!supabase || !recoveryOtp.trim()) return;
     setBusy(true);
+    window.sessionStorage.setItem('gymos-phone-password-recovery', '1');
     const { error } = await supabase.auth.verifyOtp({ phone: email.trim().replace(/[^\d+]/g, ''), token: recoveryOtp.trim(), type: 'sms' });
     setBusy(false);
-    if (error) setNotice({ kind: 'bad', text: error.message });
+    if (error) { window.sessionStorage.removeItem('gymos-phone-password-recovery'); setNotice({ kind: 'bad', text: error.message }); }
     else { setRecoveryStep('new-password'); setNotice({ kind: 'good', text: 'Number verified. Choose a new password below.' }); }
   }
 
