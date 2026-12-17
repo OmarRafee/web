@@ -142,7 +142,25 @@ export default function Dashboard() {
     const { data, error } = await supabase.functions.invoke('manage-member-account-request', { body: { request_id: request.id, action } });
     setBusy(false);
     if (error || data?.error) {
-      setNotice({ kind: 'bad', text: data?.error || error?.message || 'Could not update this account request.' });
+      let detail = data?.message || data?.error;
+      if (!detail && error) {
+        const response = (error as any).context as Response | undefined;
+        if (response && typeof response.clone === 'function') {
+          const payload = await response.clone().json().catch(() => null);
+          detail = payload?.message || payload?.error;
+        }
+      }
+      const messages: Record<string, string> = {
+        NO_MEMBER_MATCH_FOR_PHONE: 'No gym member record exists for this mobile number yet. Add the member in Members first, using the same mobile number, then approve this account request.',
+        MEMBER_RECORD_NOT_ACTIVE: 'The matching gym member record is inactive. Activate the member record before approving this account.',
+        PHONE_MATCHES_MULTIPLE_MEMBERS: 'This mobile number matches more than one gym member. Correct the duplicate member records before approving.',
+        MEMBER_OR_ACCOUNT_ALREADY_LINKED: 'This member or login is already linked to another account. Use the account recovery process instead.',
+        REQUEST_NOT_FOUND: 'This account request could not be found. Refresh the pending requests and try again.',
+        REQUEST_ALREADY_REVIEWED: 'This account request has already been reviewed. Refresh the page to see its current status.',
+        OWNER_OR_MANAGER_REQUIRED: 'Your signed-in account does not have permission to approve member requests.',
+      };
+      const code = typeof detail === 'string' ? detail : '';
+      setNotice({ kind: 'bad', text: messages[code] || (detail || error?.message || 'Could not update this account request.') });
       return;
     }
     setNotice({ kind: 'good', text: action === 'approve' ? `Approved ${displayEgyptianPhone(request.phone_normalized)}. The member can now sign in.` : `Rejected ${displayEgyptianPhone(request.phone_normalized)}.` });
