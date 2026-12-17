@@ -198,7 +198,7 @@ export default function Dashboard() {
     if (!supabase || !subscriptionTarget || !branches[0]) return;
     const plan = plans.find(item => item.id === subscriptionForm.plan_id && item.is_active);
     if (!plan) { setNotice({ kind: 'bad', text: 'Choose an active subscription plan.' }); return; }
-    const startsAt = new Date(\`\${subscriptionForm.starts_on}T00:00:00\`);
+    const startsAt = new Date(`${subscriptionForm.starts_on}T00:00:00`);
     if (!Number.isFinite(startsAt.getTime())) { setNotice({ kind: 'bad', text: 'Choose a valid subscription start date.' }); return; }
     const endsAt = new Date(startsAt);
     endsAt.setDate(endsAt.getDate() + plan.duration_days);
@@ -229,19 +229,19 @@ export default function Dashboard() {
         payment_method: subscriptionForm.payment_method,
         status: subscriptionForm.payment_status,
         received_by: session.user.id,
-        notes: \`Subscription: \${plan.name}\`,
+        notes: `Subscription: ${plan.name}`,
       });
       if (payment.error) {
         setBusy(false);
         setSubscriptionTarget(null);
-        setNotice({ kind: 'bad', text: \`Subscription created, but payment recording failed: \${payment.error.message}\` });
+        setNotice({ kind: 'bad', text: `Subscription created, but payment recording failed: ${payment.error.message}` });
         await refresh();
         return;
       }
     }
     setBusy(false);
     setSubscriptionTarget(null);
-    setNotice({ kind: 'good', text: \`\${plan.name} subscription created for \${subscriptionTarget.first_name} \${subscriptionTarget.last_name} until \${endsAt.toLocaleDateString()}.\` });
+    setNotice({ kind: 'good', text: `${plan.name} subscription created for ${subscriptionTarget.first_name} ${subscriptionTarget.last_name} until ${endsAt.toLocaleDateString()}.` });
     await refresh();
   }
 
@@ -457,7 +457,7 @@ export default function Dashboard() {
       return;
     }
     setBusy(true);
-    const memberNumber = form.member_number.trim() || \`GYM-\${Date.now().toString().slice(-7)}\`;
+    const memberNumber = form.member_number.trim() || `GYM-${Date.now().toString().slice(-7)}`;
     const externalMemberId = form.external_member_id.trim() || null;
     const result = await supabase.rpc('create_member_with_membership', {
       p_branch_id: branches[0].id,
@@ -479,7 +479,7 @@ export default function Dashboard() {
       external_member_id: externalMemberId,
     }).eq('id', memberId);
     if (contactUpdate.error) {
-      setNotice({ kind: 'bad', text: \`Member was created but saving the phone failed: \${contactUpdate.error.message}. Correct the phone before creating the login.\` });
+      setNotice({ kind: 'bad', text: `Member was created but saving the phone failed: ${contactUpdate.error.message}. Correct the phone before creating the login.` });
       setBusy(false);
       await refresh();
       return;
@@ -488,9 +488,9 @@ export default function Dashboard() {
       body: { member_id: memberId, password: form.initial_password },
     });
     if (account.error || account.data?.error) {
-      setNotice({ kind: 'bad', text: \`Member and subscription were created, but login creation failed: \${account.data?.message || account.data?.error || account.error?.message || 'Unknown error'}. Use Create login from the member row to retry.\` });
+      setNotice({ kind: 'bad', text: `Member and subscription were created, but login creation failed: ${account.data?.message || account.data?.error || account.error?.message || 'Unknown error'}. Use Create login from the member row to retry.` });
     } else {
-      setNotice({ kind: 'good', text: \`Member created with subscription. Login: \${memberPhone} · Password: \${account.data.password}. The member can sign in immediately.\` });
+      setNotice({ kind: 'good', text: `Member created with subscription. Login: ${memberPhone} · Password: ${account.data.password}. The member can sign in immediately.` });
     }
     setForm({ first_name: '', last_name: '', phone: '', initial_password: '', member_number: '', external_member_id: '', plan_id: '' });
     setShowForm(false);
