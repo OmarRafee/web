@@ -262,6 +262,10 @@ export default function Dashboard() {
       setNotice({ kind: 'bad', text: 'No active branch is available. Apply the GymOS migration and seed first.' });
       return;
     }
+    if (!form.email.trim() && !form.phone.trim()) {
+      setNotice({ kind: 'bad', text: 'Add at least one unique email address or phone number so the member can securely link their account.' });
+      return;
+    }
     setBusy(true);
     const memberNumber = form.member_number.trim() || `GYM-${Date.now().toString().slice(-7)}`;
     const result = await supabase.rpc('create_member_with_membership', {
@@ -463,7 +467,7 @@ export default function Dashboard() {
   if (adminAccess === 'checking') return <main className="center"><section className="auth-card"><h1>Checking admin access</h1><p className="muted">GymOS verifies your owner role before loading private gym records.</p></section></main>;
   if (adminAccess !== 'owner') return <main className="center"><section className="auth-card"><h1>Admin access only</h1><p className="muted">This dashboard is restricted to active gym owners. Sign in with an owner account or ask the current owner to grant access.</p><button className="button secondary" onClick={signOut}>Sign out</button></section></main>;
 
-  const visibleMembers = members.filter(m => `${m.first_name} ${m.last_name} ${m.member_number} ${m.email ?? ''} ${m.external_member_id ?? ''}`.toLowerCase().includes(search.toLowerCase()));
+  const visibleMembers = members.filter(m => `${m.first_name} ${m.last_name} ${m.member_number} ${m.email ?? ''} ${m.phone ?? ''} ${m.external_member_id ?? ''}`.toLowerCase().includes(search.toLowerCase()));
   const activeCount = stats.activeMemberships;
   const nav = (id: typeof activePage, label: string, icon: string) => <a className={`nav-item ${activePage === id ? 'selected' : ''}`} href={`#${id}`} onClick={(event) => { event.preventDefault(); setActivePage(id); }}><span>{icon}</span><span>{label}</span>{id === 'members' && <b>{members.length}</b>}</a>;
   const liveOccupancy = stats.inside === null ? 'No feed' : stats.capacity
