@@ -495,14 +495,41 @@ export default function Dashboard() {
   }
 
   async function signOut() {
-    if (!supabase) return;
+    if (!supabase || busy) return;
     setBusy(true);
-    const { error } = await supabase.auth.signOut({ scope: 'global' });
-    setBusy(false);
-    if (error) { setNotice({ kind: 'bad', text: `Could not sign out: ${error.message}` }); return; }
-    setMembers([]);
-    setSession(null);
-    setNotice(null);
+    try {
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) throw error;
+      setMembers([]);
+      setSession(null);
+      setNotice(null);
+    } catch (error) {
+      setNotice({ kind: 'bad', text: `Could not sign out: ${error instanceof Error ? error.message : 'Please try again.'}` });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createTestOwnerLogin() {
+    if (!supabase || adminAccess !== 'owner' || busy) return;
+    const nextPassword = window.prompt('Set the password for admin mobile 01060166400:', 'omarrafeegym@1');
+    if (nextPassword === null) return;
+    if (nextPassword.length < 10) {
+      setNotice({ kind: 'bad', text: 'Use a password with at least 10 characters.' });
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('create-test-owner-login', {
+        body: { phone: '01060166400', password: nextPassword },
+      });
+      if (error || data?.error) throw new Error(data?.message || data?.error || error?.message || 'Could not create the owner login.');
+      setNotice({ kind: 'good', text: `Owner login ready. Mobile: ${data.phone}. Password: ${nextPassword}. Sign out and use these credentials to test.` });
+    } catch (error) {
+      setNotice({ kind: 'bad', text: error instanceof Error ? error.message : 'Could not create the owner login.' });
+    } finally {
+      setBusy(false);
+    }
   }
   async function manageMemberAccess(member: Member, action: 'disable' | 'block' | 'enable' | 'unblock') {
     if (!supabase) return;
@@ -616,7 +643,7 @@ export default function Dashboard() {
     : 'No capacity data';
   return <main className="layout">
     {mobileNavOpen && <button type="button" aria-label="Close navigation" className="mobile-nav-scrim" onClick={() => setMobileNavOpen(false)} />}<aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('coaches','Coaches','♟')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}{nav('settings','Check-in options','⚙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
-    <section className="main"><header className="topbar"><button type="button" className="mobile-menu-button" aria-label="Open navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}>{mobileNavOpen ? '×' : '☰'}</button><span>Workspace <b>/</b> Overview</span><span className="profile">{session.user.phone || 'Gym administrator'}</span></header><div className="content"><div className="heading"><div><p className="eyebrow">YOUR GYM, AT A GLANCE</p><h1>Good day 👋</h1><p className="muted">A clear view of your members and daily operations.</p></div><button className="button primary" onClick={() => { setNotice(null); setShowForm(!showForm); }}>＋ Add member</button></div>
+    <section className="main"><header className="topbar"><button type="button" className="mobile-menu-button" aria-label="Open navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}>{mobileNavOpen ? '×' : '☰'}</button><span>Workspace <b>/</b> Overview</span><span className="profile">{session.user.phone || 'Gym administrator'}</span></header><div className="content"><div className="heading"><div><p className="eyebrow">YOUR GYM, AT A GLANCE</p><h1>Good day 👋</h1><p className="muted">A clear view of your members and daily operations.</p></div><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{adminAccess === 'owner' && <button className="button secondary" disabled={busy} onClick={() => void createTestOwnerLogin()}>Create test admin login</button>}<button className="button primary" onClick={() => { setNotice(null); setShowForm(!showForm); }}>＋ Add member</button></div></div>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     {showForm && <section className="panel member-form"><div className="panel-heading"><div><h2>Add a member</h2><p>Create the GymOS record and attach a membership. Members can register using the mobile number saved here. Their portal access stays locked until an admin approves their request.</p></div><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Close</button></div><form onSubmit={addMember} className="form-grid"><label>First name<input required maxLength={80} value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} /></label><label>Last name<input required maxLength={80} value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} /></label><label>Mobile number (required, international format)<input type="tel" inputMode="tel" autoComplete="tel" required value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+2010XXXXXXXX" /></label><label>GymOS member number (optional)<input maxLength={64} value={form.member_number} onChange={e => setForm({ ...form, member_number: e.target.value })} placeholder="Auto-generated if empty" /></label><label>External system member ID (optional)<input maxLength={120} value={form.external_member_id} onChange={e => setForm({ ...form, external_member_id: e.target.value })} placeholder="ID from your existing gym software" /></label><label>Membership plan<select required value={form.plan_id} onChange={e => setForm({ ...form, plan_id: e.target.value })}><option value="">Use first active plan</option>{plans.filter(plan => plan.is_active).map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency}</option>)}</select></label><button className="button primary" disabled={busy || !branches.length || !plans.length}>{busy ? 'Creating member…' : 'Create member'}</button></form></section>}
     {resetTarget && <div className="modal-backdrop"><section className="panel reset-modal"><div className="panel-heading"><div><h2>Reset member password</h2><p>{resetTarget.first_name} {resetTarget.last_name} · {resetTarget.member_number}</p></div><button type="button" className="button secondary" onClick={() => setResetTarget(null)}>Close</button></div><p className="muted">Set a temporary password. The member must replace it before they can enter the website.</p><form onSubmit={event => { event.preventDefault(); void resetMemberPassword(resetTarget, temporaryPassword); }} className="form-grid"><label style={{ gridColumn: '1 / -1' }}>Temporary password<input type="password" autoComplete="new-password" minLength={10} maxLength={72} required value={temporaryPassword} onChange={e => setTemporaryPassword(e.target.value)} placeholder="At least 10 characters" /></label><button className="button primary" disabled={busy || temporaryPassword.length < 10}>{busy ? 'Resetting…' : 'Set temporary password'}</button></form></section></div>}
