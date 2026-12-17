@@ -19,17 +19,23 @@ function PasswordScreen({ mode, onComplete }: { mode: 'recovery' | 'forced'; onC
     if (password.length < 10) { setError('Use at least 10 characters for your new password.'); return; }
     if (password !== confirm) { setError('The passwords do not match.'); return; }
     setBusy(true);
-    const changed = await supabase.auth.updateUser({ password });
-    if (changed.error) { setBusy(false); setError(changed.error.message); return; }
-    const completed = await supabase.functions.invoke('complete-member-password-change');
-    if (completed.error || completed.data?.error) {
-      setBusy(false); setError(completed.data?.error || completed.error?.message || 'Could not complete the password update. Please try again.'); return;
+    try {
+      const changed = await supabase.auth.updateUser({ password });
+      if (changed.error) { setError(changed.error.message); return; }
+      const completed = await supabase.functions.invoke('complete-member-password-change');
+      if (completed.error || completed.data?.error) {
+        setError(completed.data?.error || completed.error?.message || 'Could not complete the password update. Please try again.');
+        return;
+      }
+      const refreshed = await supabase.auth.refreshSession();
+      if (refreshed.error) { setError(refreshed.error.message); return; }
+      setSuccess('Your password has been updated.');
+      onComplete();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not update your password. Please try again.');
+    } finally {
+      setBusy(false);
     }
-    const refreshed = await supabase.auth.refreshSession();
-    setBusy(false);
-    if (refreshed.error) { setError(refreshed.error.message); return; }
-    setSuccess('Your password has been updated.');
-    onComplete();
   }
   async function signOut(){const {error}=await supabase.auth.signOut({scope:'local'});if(error)setError(error.message);}
   return <main className="center"><form className="auth-card" onSubmit={submit}>
