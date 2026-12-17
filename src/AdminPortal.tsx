@@ -780,18 +780,80 @@ export default function Dashboard() {
   }
 
   async function recordManualCheckIn(member: Member) {
-    if (!supabase || !member.home_branch_id) return;
-    const reason = window.prompt(`Manual check-in for ${member.first_name} ${member.last_name}. Add a note (optional):`, 'Front desk check-in');
-    if (reason === null) return;
+    if (!supabase || !member.home_branch_id) {
+      setNotice({ kind: 'bad', text: 'This member has no assigned home branch. Set the member branch before checking in.' });
+      return;
+    }
     setBusy(true);
+    const now = new Date().toISOString();
+    const { data: membership, error: membershipError } = await supabase.from('memberships')
+      .select('id')
+      .eq('member_id', member.id)
+      .eq('status', 'active')
+      .lte('starts_at', now)
+      .gte('ends_at', now)
+      .limit(1)
+      .maybeSingle();
+    if (membershipError) {
+      setBusy(false);
+      setNotice({ kind: 'bad', text: 'Could not verify this member subscription: ' + membershipError.message });
+      return;
+    }
+    if (!membership) {
+      setBusy(false);
+      setNotice({ kind: 'bad', text: 'This member record is active, but it has no current subscription. Use “Add subscription” on this member first; check-in is blocked until a valid plan is active.' });
+      return;
+    }
+    const reason = window.prompt(`Manual check-in for ${member.first_name} ${member.last_name}. Add a note (optional):`, 'Front desk check-in');
+    if (reason === null) { setBusy(false); return; }
     const { error } = await supabase.rpc('record_manual_check_in', {
       p_member_id: member.id,
       p_branch_id: member.home_branch_id,
       p_reason: reason,
     });
-    setNotice(error ? { kind: 'bad', text: error.message } : { kind: 'good', text: `Manual check-in recorded for ${member.first_name} ${member.last_name}.` });
-    await refresh();
     setBusy(false);
+    if (error) {
+      const message = error.message.includes('MEMBER_ALREADY_CHECKED_IN')
+        ? 'This member is already checked in. Use Manual check-out first.'
+        : error.message.includes('MEMBER_CHECKED_IN_AT_ANOTHER_BRANCH')
+          ? 'This member is currently checked in at another branch.'
+          : error.message.includes('ACTIVE_MEMBERSHIP_REQUIRED')
+            ? 'This member has no current active subscription. Add or renew a plan before check-in.'
+            : error.message.includes('BRANCH_CAPACITY_REACHED')
+              ? 'The branch has reached its capacity. Check someone out before admitting another member.'
+              : error.message;
+      setNotice({ kind: 'bad', text: message });
+      return;
+    }
+    setNotice({ kind: 'good', text: `Manual check-in recorded for ${member.first_name} ${member.last_name}.` });
+    await refresh();
+  }
+
+  async function recordManualCheckOut(member: Member) {
+    if (!supabase || !member.home_branch_id) {
+      setNotice({ kind: 'bad', text: 'This member has no assigned home branch.' });
+      return;
+    }
+    const reason = window.prompt(`Manual check-out for ${member.first_name} ${member.last_name}. Add a note (optional):`, 'Front desk check-out');
+    if (reason === null) return;
+    setBusy(true);
+    const { error } = await supabase.rpc('record_manual_check_out', {
+      p_member_id: member.id,
+      p_branch_id: member.home_branch_id,
+      p_reason: reason,
+    });
+    setBusy(false);
+    if (error) {
+      const message = error.message.includes('MEMBER_NOT_CHECKED_IN')
+        ? 'This member is not currently checked in.'
+        : error.message.includes('MEMBER_CHECKED_IN_AT_ANOTHER_BRANCH')
+          ? 'This member is checked in at another branch. Check them out at that branch.'
+          : error.message;
+      setNotice({ kind: 'bad', text: message });
+      return;
+    }
+    setNotice({ kind: 'good', text: `Manual check-out recorded for ${member.first_name} ${member.last_name}.` });
+    await refresh();
   }
 
   if (!supabase) return <main className="center"><section className="auth-card"><div className="brand-mark">G</div><h1>Connect GymOS</h1><p>Copy <code>apps/admin/.env.example</code> to <code>apps/admin/.env.local</code> and add your Supabase URL and publishable key.</p></section></main>;
@@ -828,8 +890,8 @@ export default function Dashboard() {
     {subscriptionTarget && <div className="modal-backdrop"><section className="panel reset-modal"><div className="panel-heading"><div><h2>Create subscription</h2><p>{subscriptionTarget.first_name} {subscriptionTarget.last_name} · {subscriptionTarget.member_number}</p></div><button type="button" className="button secondary" onClick={() => setSubscriptionTarget(null)}>Close</button></div><form onSubmit={createMemberSubscription} className="form-grid"><label>Plan<select required value={subscriptionForm.plan_id} onChange={e => setSubscriptionForm(v => ({ ...v, plan_id: e.target.value }))}><option value="">Choose a plan</option>{plans.filter(plan => plan.is_active).map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency} · {plan.duration_days} days · {plan.guest_passes_per_period} guests</option>)}</select></label><label>Starts on<input type="date" required value={subscriptionForm.starts_on} onChange={e => setSubscriptionForm(v => ({ ...v, starts_on: e.target.value }))} /></label><label>Payment method<select value={subscriptionForm.payment_method} onChange={e => setSubscriptionForm(v => ({ ...v, payment_method: e.target.value }))}><option value="cash">Cash</option><option value="instapay">Instapay</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></select></label><label>Payment status<select value={subscriptionForm.payment_status} onChange={e => setSubscriptionForm(v => ({ ...v, payment_status: e.target.value as 'paid' | 'pending' }))}><option value="paid">Paid</option><option value="pending">Pending</option></select></label><button className="button primary" disabled={busy || !plans.some(plan => plan.is_active)}>{busy ? 'Creating…' : 'Create subscription'}</button></form></section></div>}
     {resetTarget && <div className="modal-backdrop"><section className="panel reset-modal"><div className="panel-heading"><div><h2>Reset member password</h2><p>{resetTarget.first_name} {resetTarget.last_name} · {resetTarget.member_number}</p></div><button type="button" className="button secondary" onClick={() => setResetTarget(null)}>Close</button></div><p className="muted">Set a temporary password. The member must replace it before they can enter the website.</p><form onSubmit={event => { event.preventDefault(); void resetMemberPassword(resetTarget, temporaryPassword); }} className="form-grid"><label style={{ gridColumn: '1 / -1' }}>Temporary password<input type="password" autoComplete="new-password" minLength={10} maxLength={72} required value={temporaryPassword} onChange={e => setTemporaryPassword(e.target.value)} placeholder="At least 10 characters" /></label><button className="button primary" disabled={busy || temporaryPassword.length < 10}>{busy ? 'Resetting…' : 'Set temporary password'}</button></form></section></div>}
     {activePage === 'overview' && <><div className="stats"><article className="panel stat"><span>Members</span><strong>{members.length}</strong><small>Database records visible to your role</small></article><article className="panel stat"><span>Active memberships</span><strong>{activeCount}</strong><small>Active on today’s date</small></article><article className="panel stat"><span>Total visits</span><strong>{stats.totalVisits}</strong><small>All recorded member check-ins</small></article><article className="panel stat"><span>Check-ins today</span><strong>{stats.todayCheckins}</strong><small>Attendance events recorded today</small></article><article className="panel stat"><span>Latest occupancy</span><strong>{liveOccupancy}</strong><small>{stats.occupancyUpdated ? `Feed updated ${new Date(stats.occupancyUpdated).toLocaleTimeString()}` : 'Awaiting the first occupancy snapshot'}</small></article></div><div className="overview-grid"><section className="panel table-panel"><div className="panel-heading"><div><h2>Recent attendance</h2><p>Latest records read from the database.</p></div><button className="button secondary" onClick={() => setActivePage('attendance')}>View all</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>BRANCH</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.slice(0,5).map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id.slice(0,8)}</td><td>{v.branches?.name ?? v.branch_id.slice(0,8)}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>Upcoming classes</h2><p>Scheduled in your permitted organization.</p></div><button className="button secondary" onClick={() => setActivePage('classes')}>View all</button></div>{classes.slice(0,4).map(c=><div className="mini-row" key={c.id}><span><strong>{c.title}</strong><small>{new Date(c.starts_at).toLocaleString()}</small></span><b>{c.capacity} spots</b></div>)}{!classes.length&&<p className="empty">No upcoming classes.</p>}</section></div></>}
-    {activePage === 'members' && <>{pendingAccountPanel}<section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, mobile number or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>MOBILE NUMBER</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{displayEgyptianPhone(m.phone)}</td><td><span className="muted">Phone + password login</span><button className="text-button" disabled={busy} onClick={() => void updateMemberPhone(m)}>{m.phone ? 'Update mobile' : 'Add mobile number'}</button><button className="text-button" disabled={busy || !m.phone} onClick={() => void createMemberLogin(m)}>Create login</button><button className="text-button" disabled={busy || !plans.some(plan => plan.is_active)} onClick={() => { setSubscriptionTarget(m); setSubscriptionForm({ plan_id: plans.find(plan => plan.is_active)?.id || '', starts_on: new Date().toISOString().slice(0, 10), payment_method: 'cash', payment_status: 'paid' }); }}>Add subscription</button><button className="text-button" disabled={busy} onClick={() => { setResetTarget(m); setTemporaryPassword(''); }}>Set temporary password</button><button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section></>}
-    {activePage === 'attendance' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Attendance</h2><p>Database feed. QR scans are one-time and validated server-side.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER ID</th><th>BRANCH ID</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id}</td><td>{v.branches?.name ?? v.branch_id}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section>}
+    {activePage === 'members' && <>{pendingAccountPanel}<section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, mobile number or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>MOBILE NUMBER</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{displayEgyptianPhone(m.phone)}</td><td><span className="muted">Phone + password login</span><button className="text-button" disabled={busy} onClick={() => void updateMemberPhone(m)}>{m.phone ? 'Update mobile' : 'Add mobile number'}</button><button className="text-button" disabled={busy || !m.phone} onClick={() => void createMemberLogin(m)}>Create login</button><button className="text-button" disabled={busy || !plans.some(plan => plan.is_active)} onClick={() => { setSubscriptionTarget(m); setSubscriptionForm({ plan_id: plans.find(plan => plan.is_active)?.id || '', starts_on: new Date().toISOString().slice(0, 10), payment_method: 'cash', payment_status: 'paid' }); }}>Add subscription</button><button className="text-button" disabled={busy} onClick={() => { setResetTarget(m); setTemporaryPassword(''); }}>Set temporary password</button><button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button><button className="text-button" disabled={busy} onClick={() => void recordManualCheckOut(m)}>Manual check-out</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section></>}
+    {activePage === 'attendance' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Attendance</h2><p>Live attendance feed. Each QR scan checks in or checks out; staff can also record either action manually.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER ID</th><th>BRANCH ID</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id}</td><td>{v.branches?.name ?? v.branch_id}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section>}
     {activePage === 'invitations' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Guest invitations</h2><p>Upcoming guests registered by members, subject to each gym’s invitation setting.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>GUEST</th><th>CONTACT</th><th>MEMBER HOST</th><th>VISIT DATE</th><th>STATUS</th></tr></thead><tbody>{invitations.map(invite=><tr key={invite.id}><td>{invite.guest_name}</td><td>{invite.guest_phone ?? '—'}</td><td>{invite.members ? `${invite.members.first_name} ${invite.members.last_name} · ${invite.members.member_number}` : 'Member'}</td><td>{new Date(`${invite.visit_on}T12:00:00`).toLocaleDateString()}</td><td>{invite.status}</td></tr>)}{!invitations.length&&<tr><td colSpan={5} className="empty">No upcoming guest invitations.</td></tr>}</tbody></table></div></section>}
     {activePage === 'feedback' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Member feedback</h2><p>Ratings and comments submitted in the member app.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>TOPIC</th><th>RATING</th><th>COMMENT</th><th>RECEIVED</th><th>STATUS</th></tr></thead><tbody>{feedbackRows.map(row=><tr key={row.id}><td>{row.members ? `${row.members.first_name} ${row.members.last_name} · ${row.members.member_number}` : 'Member'}</td><td>{row.category}</td><td>{'★'.repeat(row.rating)}</td><td>{row.message}</td><td>{new Date(row.created_at).toLocaleString()}</td><td><select aria-label="Feedback status" value={row.status} onChange={e => void updateFeedbackStatus(row,e.target.value)}><option value="new">New</option><option value="reviewed">Reviewed</option><option value="closed">Closed</option></select></td></tr>)}{!feedbackRows.length&&<tr><td colSpan={6} className="empty">No member feedback received yet.</td></tr>}</tbody></table></div></section>}
     {activePage === 'classes' && <section className="panel table-panel">
