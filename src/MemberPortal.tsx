@@ -82,7 +82,16 @@ export default function MemberPortal({session}:{session:Session}){
  const attendanceDays=new Set(attendance.filter(x=>x.event_type==='check_in').map(x=>new Date(x.occurred_at).toDateString()));
  const pct=occupancy?.capacity?Math.min(100,Math.round(occupancy.inside_count/occupancy.capacity*100)):null;
  function msg(s:string,e=false){setNotice(e?'':s);setError(e?s:'');}
- async function run(fn:()=>any,success:string){setBusy(true);msg('');const r=await fn();setBusy(false);if(r?.error)msg(r.error.message,true);else{msg(success);await load();}}
+ async function run(fn:()=>any,success:string){
+  setBusy(true);msg('');
+  try{
+   const r=await fn();
+   if(r?.error)msg(r.error.message,true);
+   else{msg(success);await load();}
+  }catch(error){
+   msg(error instanceof Error?error.message:'The request failed. Please try again.',true);
+  }finally{setBusy(false);}
+ }
  async function signOut(){
   if(busy)return;
   setBusy(true);
@@ -99,11 +108,21 @@ export default function MemberPortal({session}:{session:Session}){
   if(newPassword.length<10){msg('Use at least 10 characters for your new password.',true);return;}
   if(newPassword!==confirmPassword){msg('The new passwords do not match.',true);return;}
   setPasswordBusy(true);
-  const {error:passwordError}=await supabase.auth.updateUser({password:newPassword});
-  setPasswordBusy(false);
-  if(passwordError){msg(passwordError.message,true);return;}
-  setNewPassword('');setConfirmPassword('');
-  msg('Your password has been changed successfully.');
+  try{
+   const {error:passwordError}=await supabase.auth.updateUser({password:newPassword});
+   if(passwordError){msg(passwordError.message,true);return;}
+   // Clear the one-time password-reset requirement after Supabase confirms the new password.
+   const {data:completion,error:completionError}=await supabase.functions.invoke('complete-member-password-change');
+   if(completionError||completion?.error){
+    setNewPassword('');setConfirmPassword('');
+    msg('Your password was updated, but the temporary-password requirement could not be cleared. Please try saving the new password again in a moment.',true);
+    return;
+   }
+   setNewPassword('');setConfirmPassword('');
+   msg('Your password has been changed successfully.');
+  }catch(error){
+   msg(error instanceof Error?error.message:'Could not update the password. Please try again.',true);
+  }finally{setPasswordBusy(false);}
  }
  const card=(title:string,children:any)=><section style={box}><h2 style={{fontSize:18,margin:'0 0 14px',color:'#203329'}}>{title}</h2>{children}</section>;
  const input=(title:string,value:string,change:(v:string)=>void,placeholder:string,type='text')=><label style={{display:'block',fontSize:12,fontWeight:700,color:'#526158',marginBottom:10}}>{title}<input style={field} type={type} inputMode={type==='tel'?'tel':type==='number'?'decimal':undefined} autoComplete={type==='tel'?'tel':undefined} value={value} onChange={e=>change(e.target.value)} placeholder={placeholder}/></label>;
