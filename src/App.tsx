@@ -47,6 +47,7 @@ export default function App() {
   const [session,setSession]=useState<Session|null>(null);
   const [access,setAccess]=useState<Access>('checking');
   const [choice,setChoice]=useState<'staff'|'member'|null>(null);
+  const [isOwner,setIsOwner]=useState(false);
   const [recoveryMode,setRecoveryMode]=useState(false);
   const [securityRefresh,setSecurityRefresh]=useState(0);
   useEffect(()=>{
@@ -68,11 +69,13 @@ export default function App() {
       if(!session){setAccess('checking');return;}
       setAccess('checking');
       const [staff,member]=await Promise.all([
-        supabase.from('organization_users').select('id').eq('user_id',session.user.id).eq('status','active').limit(1),
+        supabase.from('organization_users').select('id,role').eq('user_id',session.user.id).eq('status','active').limit(10),
         supabase.from('member_user_links').select('member_id').eq('user_id',session.user.id).is('revoked_at',null).limit(1)
       ]);
       if(!alive)return;
       const hasStaff=Boolean(staff.data?.length),hasMember=Boolean(member.data?.length);
+      const owner=Boolean(staff.data?.some(row=>row.role==='owner'));
+      setIsOwner(owner);
       setAccess(hasStaff&&hasMember?'both':hasStaff?'staff':hasMember?'member':'unlinked');
       setChoice(null);
     }
