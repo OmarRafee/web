@@ -35,7 +35,8 @@ export default function Dashboard() {
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState('');
   const [adminAccess, setAdminAccess] = useState<'checking' | 'owner' | 'denied'>('checking');
-  const [newAdminPhone, setNewAdminPhone] = useState('');
+  const [newAdminPhone, setNewAdminPhone] = useState('01060166400');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
   const [newPlan, setNewPlan] = useState({ name: '', description: '', duration_days: 30, price: 0, guest_passes_per_period: 0, freeze_days_per_period: 0 });
   const [guestInvitesEnabled, setGuestInvitesEnabled] = useState(false);
   const [guestInviteLimit, setGuestInviteLimit] = useState(1);
@@ -171,6 +172,23 @@ export default function Dashboard() {
     setBusy(false);
     setNotice(error ? { kind: 'bad', text: error.message.includes('ACCOUNT_NOT_FOUND') ? 'That mobile number must create a GymOS account first.' : error.message } : { kind: 'good', text: 'Owner access granted to the existing account.' });
     if (!error) setNewAdminPhone('');
+  }
+
+
+  async function createOwnerPhoneLogin(event: FormEvent) {
+    event.preventDefault();
+    if (!supabase || !newAdminPhone.trim() || !newAdminPassword) return;
+    setBusy(true);
+    const { data, error } = await supabase.functions.invoke('create-owner-phone-login', {
+      body: { phone: normalizeEgyptianPhone(newAdminPhone), password: newAdminPassword },
+    });
+    setBusy(false);
+    if (error || data?.error) {
+      setNotice({ kind: 'bad', text: data?.message || data?.error || error?.message || 'Could not create the owner login.' });
+      return;
+    }
+    setNotice({ kind: 'good', text: \`Owner phone login created for \${data.phone}. You can now sign in with that number and the password you set.\` });
+    setNewAdminPassword('');
   }
 
   async function savePlan(plan: Plan) {
@@ -787,8 +805,9 @@ export default function Dashboard() {
         {plans.map(plan => <div className="mini-row" key={plan.id}><span><strong>{plan.name}</strong><small>{plan.description || 'No description'}</small></span><label>Price (EGP)<input aria-label={`${plan.name} price`} type="number" min="0" step="1" value={plan.price_minor / 100} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, price_minor: Math.max(0, Math.round(Number(e.target.value || 0) * 100)) } : row))} /></label><label>Duration (days)<input aria-label={`${plan.name} duration in days`} type="number" min="1" max="3650" step="1" value={plan.duration_days} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, duration_days: Math.max(1, Number(e.target.value || 1)) } : row))} /></label><label>Guests / period<input aria-label={`${plan.name} guest passes`} type="number" min="0" max="100" step="1" value={plan.guest_passes_per_period} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, guest_passes_per_period: Math.max(0, Number(e.target.value || 0)) } : row))} /></label><label>Freeze days<input aria-label={`${plan.name} freeze days`} type="number" min="0" max="365" step="1" value={plan.freeze_days_per_period} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, freeze_days_per_period: Math.max(0, Number(e.target.value || 0)) } : row))} /></label><label className="check-label"><input type="checkbox" checked={plan.is_active} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, is_active: e.target.checked } : row))} /> Active</label><button className="button secondary" disabled={busy} onClick={() => void savePlan(plan)}>Save</button></div>)}
         <form onSubmit={createPlan} className="form-grid"><h3>Create subscription plan</h3><label>Plan name<input required maxLength={100} value={newPlan.name} onChange={e => setNewPlan(v => ({ ...v, name: e.target.value }))} /></label><label>Description<input maxLength={240} value={newPlan.description} onChange={e => setNewPlan(v => ({ ...v, description: e.target.value }))} /></label><label>Price (EGP)<input type="number" min="0" step="1" required value={newPlan.price} onChange={e => setNewPlan(v => ({ ...v, price: Math.max(0, Number(e.target.value || 0)) }))} /></label><label>Duration (days)<input type="number" min="1" max="3650" required value={newPlan.duration_days} onChange={e => setNewPlan(v => ({ ...v, duration_days: Math.max(1, Number(e.target.value || 1)) }))} /></label><label>Guests per period<input type="number" min="0" max="100" required value={newPlan.guest_passes_per_period} onChange={e => setNewPlan(v => ({ ...v, guest_passes_per_period: Math.max(0, Number(e.target.value || 0)) }))} /></label><label>Freeze days per period<input type="number" min="0" max="365" required value={newPlan.freeze_days_per_period} onChange={e => setNewPlan(v => ({ ...v, freeze_days_per_period: Math.max(0, Number(e.target.value || 0)) }))} /></label><button className="button primary" disabled={busy || !branches.length}>{busy ? 'Saving…' : 'Create plan'}</button></form>
       </section>
-      <section className="panel table-panel"><h2>Admin accounts</h2><p>Only a gym owner can grant another owner access. The person must sign up first.</p>
-        <form onSubmit={grantAdmin} className="form-grid"><label>Existing GymOS account mobile number<input type="tel" inputMode="tel" autoComplete="tel" required value={newAdminPhone} onChange={e => setNewAdminPhone(e.target.value)} placeholder="+2010XXXXXXXX" /></label><button className="button primary" disabled={busy}>{busy ? 'Updating…' : 'Grant owner access'}</button></form>
+      <section className="panel table-panel"><h2>Admin accounts</h2><p>Create a phone-and-password owner login. This action is available only after signing in with the current owner account.</p>
+        <form onSubmit={createOwnerPhoneLogin} className="form-grid"><label>New owner mobile number<input type="tel" inputMode="tel" autoComplete="tel" required value={newAdminPhone} onChange={e => setNewAdminPhone(e.target.value)} placeholder="01060166400" /></label><label>New owner password<input type="password" autoComplete="new-password" minLength={8} maxLength={72} required value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)} placeholder="At least 8 characters" /></label><button className="button primary" disabled={busy}>{busy ? 'Creating…' : 'Create owner phone login'}</button></form>
+        <form onSubmit={grantAdmin} className="form-grid"><label>Existing GymOS account mobile number<input type="tel" inputMode="tel" autoComplete="tel" required value={newAdminPhone} onChange={e => setNewAdminPhone(e.target.value)} placeholder="+2010XXXXXXXX" /></label><button className="button secondary" disabled={busy}>{busy ? 'Updating…' : 'Grant owner access to existing account'}</button></form>
       </section>
       <section className="panel table-panel"><h2>Current pilot data</h2><p>All displayed metrics are fetched from Supabase. Seed records are synthetic.</p><div className="mini-row"><span><strong>Supabase project</strong><small>GymOS · Frankfurt</small></span><b>Connected</b></div><div className="mini-row"><span><strong>Branch</strong><small>{branches[0]?.name ?? 'No branch in your scope'}</small></span><b>{branches.length}</b></div></section>
     </div>}
