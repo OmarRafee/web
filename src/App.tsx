@@ -86,11 +86,11 @@ export default function App() {
   if(session?.user.app_metadata?.force_password_change === true) return <PasswordScreen mode="forced" onComplete={()=>setSecurityRefresh(v=>v+1)}/>;
   if(!session)return <AdminPortal/>;
   if(access==='checking')return <div className="center"><div className="auth-card">Loading your GymOS workspace…</div></div>;
-  if(access==='staff')return <AdminPortal/>;
   if(access==='member'||access==='unlinked')return <MemberPortal session={session}/>;
-  // Dual-access accounts default to the member experience unless the user is the organization owner.
+  // Non-owner staff and members never receive a workspace selector.
+  if(access==='staff' && !isOwner)return <AdminPortal/>;
   if(access==='both' && !isOwner)return <MemberPortal session={session}/>;
-  if(access==='both' && isOwner && choice==='staff')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><AdminPortal/></>;
-  if(access==='both' && isOwner && choice==='member')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><MemberPortal session={session}/></>;
-  if(access==='both' && isOwner)return <div className="portal-choice"><div className="portal-choice-card"><div className="brand-mark">G</div><p className="eyebrow">GYMOS ADMIN</p><h1>Choose your workspace</h1><p className="muted">Select Gym Management or the Member Experience.</p><button className="button primary" onClick={()=>setChoice('staff')}>Gym management</button><button className="button secondary" onClick={()=>setChoice('member')}>Member experience</button><button className="text-button" onClick={()=>void supabase.auth.signOut()}>Sign out</button></div></div>;
+  if((access==='both'||access==='staff') && isOwner && choice==='staff')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><AdminPortal/></>;
+  if((access==='both'||access==='staff') && isOwner && choice==='member')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><MemberPortal session={session}/></>;
+  if((access==='both'||access==='staff') && isOwner)return <div className="portal-choice"><div className="portal-choice-card"><div className="brand-mark">G</div><p className="eyebrow">GYMOS ADMIN</p><h1>Choose your workspace</h1><p className="muted">Select Gym Management or the Member Experience.</p><button className="button primary" onClick={()=>setChoice('staff')}>Gym management</button><button className="button secondary" onClick={()=>setChoice('member')}>Member experience</button><button className="text-button" onClick={()=>void supabase.auth.signOut()}>Sign out</button></div></div>;
 }
