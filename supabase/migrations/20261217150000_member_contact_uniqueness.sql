@@ -24,3 +24,17 @@ create unique index if not exists members_org_phone_normalized_unique
 
 comment on column public.members.phone is
   'Member phone in international E.164 format (for example +2010...). Verified OTP is required before account linking.';
+
+-- Permit account links created only after Supabase confirms ownership of an email or phone OTP.
+alter table public.member_user_links
+  drop constraint if exists member_user_links_link_method_check;
+
+alter table public.member_user_links
+  add constraint member_user_links_link_method_check
+  check (link_method = any (array[
+    'one_time_code',
+    'staff_verified',
+    'verified_email_otp',
+    'verified_phone_otp',
+    'verified_email_and_phone'
+  ]));
