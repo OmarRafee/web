@@ -266,6 +266,10 @@ export default function Dashboard() {
       setNotice({ kind: 'bad', text: 'Add at least one unique email address or phone number so the member can securely link their account.' });
       return;
     }
+    if (form.phone.trim() && !/^\\+[1-9]\\d{7,14}$/.test(form.phone.trim())) {
+      setNotice({ kind: 'bad', text: 'Enter the phone in international E.164 format, for example +2010XXXXXXXX.' });
+      return;
+    }
     setBusy(true);
     const memberNumber = form.member_number.trim() || `GYM-${Date.now().toString().slice(-7)}`;
     const result = await supabase.rpc('create_member_with_membership', {
