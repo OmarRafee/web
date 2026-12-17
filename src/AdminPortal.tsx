@@ -258,14 +258,14 @@ export default function Dashboard() {
     setBusy(true);
     const identifier = phone.trim();
     if (authMode === 'member-signup') {
-      const phone = identifier.replace(/[^\d+]/g, '');
-      if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+      const normalizedPhone = identifier.replace(/[^\d+]/g, '');
+      if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
         setBusy(false); setNotice({ kind: 'bad', text: 'Enter your mobile number in international format, for example +2010XXXXXXXX.' }); return;
       }
       if (password.length < 10) {
         setBusy(false); setNotice({ kind: 'bad', text: 'Use a password with at least 10 characters.' }); return;
       }
-      const result = await supabase.auth.signUp({ phone, password });
+      const result = await supabase.auth.signUp({ phone: normalizedPhone, password });
       setBusy(false);
       if (result.error) {
         setNotice({ kind: 'bad', text: result.error.message });
@@ -275,7 +275,7 @@ export default function Dashboard() {
       } else if (result.data.session) {
         setNotice({ kind: 'bad', text: 'The mobile number must be verified by SMS before it can be linked. Enable phone confirmation in Supabase Auth settings.' });
       } else {
-        setMemberSignupPhone(phone);
+        setMemberSignupPhone(normalizedPhone);
         setMemberSignupOtp('');
         setRecoveryStep('member-signup-otp');
         setNotice({ kind: 'good', text: 'We sent a verification code to your mobile. Enter it to finish creating your GymOS account.' });
@@ -283,13 +283,13 @@ export default function Dashboard() {
       return;
     }
     const phone = identifier.replace(/[^\d+]/g, '');
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) { setBusy(false); setNotice({ kind: 'bad', text: 'Enter your mobile number in international format, for example +2010XXXXXXXX.' }); return; }
+    if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) { setBusy(false); setNotice({ kind: 'bad', text: 'Enter your mobile number in international format, for example +2010XXXXXXXX.' }); return; }
     const result = authMode === 'login'
-      ? await supabase.auth.signInWithPassword({ phone, password })
-      : await supabase.auth.signUp({ phone, password });
+      ? await supabase.auth.signInWithPassword({ phone: normalizedPhone, password })
+      : await supabase.auth.signUp({ phone: normalizedPhone, password });
     if (result.error) setNotice({ kind: 'bad', text: result.error.message });
     else if (authMode === 'signup') {
-      setMemberSignupPhone(phone); setMemberSignupOtp(''); setRecoveryStep('member-signup-otp');
+      setMemberSignupPhone(normalizedPhone); setMemberSignupOtp(''); setRecoveryStep('member-signup-otp');
       setNotice({ kind: 'good', text: 'A verification code was sent to your mobile number. Verify it to finish creating your account.' });
     } else setNotice(null);
     setBusy(false);
