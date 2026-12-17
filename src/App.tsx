@@ -31,6 +31,7 @@ function PasswordScreen({ mode, onComplete }: { mode: 'recovery' | 'forced'; onC
     setSuccess('Your password has been updated.');
     onComplete();
   }
+  async function signOut(){const {error}=await supabase.auth.signOut({scope:'local'});if(error)setError(error.message);}
   return <main className="center"><form className="auth-card" onSubmit={submit}>
     <div className="brand-mark">G</div><p className="eyebrow">GYMOS ACCOUNT SECURITY</p>
     <h1>{mode === 'forced' ? 'Change your temporary password' : 'Choose a new password'}</h1>
@@ -39,7 +40,7 @@ function PasswordScreen({ mode, onComplete }: { mode: 'recovery' | 'forced'; onC
     <label>New password<input type="password" autoComplete="new-password" minLength={10} required value={password} onChange={e => setPassword(e.target.value)} /></label>
     <label>Confirm new password<input type="password" autoComplete="new-password" minLength={10} required value={confirm} onChange={e => setConfirm(e.target.value)} /></label>
     <button className="button primary" disabled={busy}>{busy ? 'Updating password…' : 'Save new password'}</button>
-    <button type="button" className="text-button" onClick={() => void supabase.auth.signOut()}>Sign out</button>
+    <button type="button" className="text-button" onClick={() => void signOut()}>Sign out</button>
   </form></main>;
 }
 
@@ -50,6 +51,11 @@ export default function App() {
   const [isOwner,setIsOwner]=useState(false);
   const [recoveryMode,setRecoveryMode]=useState(false);
   const [securityRefresh,setSecurityRefresh]=useState(0);
+  async function signOut(){
+    const {error}=await supabase.auth.signOut({scope:'local'});
+    if(error) console.error('GymOS sign out failed:',error.message);
+    setSession(null);setChoice(null);setAccess('checking');setRecoveryMode(false);
+  }
   useEffect(()=>{
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,current)=>{
       setSession(current);
@@ -91,5 +97,5 @@ export default function App() {
   if(access==='both' && !isOwner)return <MemberPortal session={session}/>;
   if((access==='both'||access==='staff') && isOwner && choice==='staff')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><AdminPortal/></>;
   if((access==='both'||access==='staff') && isOwner && choice==='member')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><MemberPortal session={session}/></>;
-  if((access==='both'||access==='staff') && isOwner)return <div className="portal-choice"><div className="portal-choice-card"><div className="brand-mark">G</div><p className="eyebrow">GYMOS ADMIN</p><h1>Choose your workspace</h1><p className="muted">Select Gym Management or the Member Experience.</p><button className="button primary" onClick={()=>setChoice('staff')}>Gym management</button><button className="button secondary" onClick={()=>setChoice('member')}>Member experience</button><button className="text-button" onClick={()=>void supabase.auth.signOut()}>Sign out</button></div></div>;
+  if((access==='both'||access==='staff') && isOwner)return <div className="portal-choice"><div className="portal-choice-card"><div className="brand-mark">G</div><p className="eyebrow">GYMOS ADMIN</p><h1>Choose your workspace</h1><p className="muted">Select Gym Management or the Member Experience.</p><button className="button primary" onClick={()=>setChoice('staff')}>Gym management</button><button className="button secondary" onClick={()=>setChoice('member')}>Member experience</button><button className="text-button" onClick={()=>void signOut()}>Sign out</button></div></div>;
 }
