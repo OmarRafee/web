@@ -263,49 +263,62 @@ export default function Dashboard() {
     }
   }
 
+  function normalizeEgyptianPhone(value: string) {
+    const compact = value.trim().replace(/[\s()-]/g, '');
+    if (/^01[0125]\d{8}$/.test(compact)) return '+20' + compact.slice(1);
+    if (/^201[0125]\d{8}$/.test(compact)) return '+' + compact;
+    if (/^\+201[0125]\d{8}$/.test(compact)) return compact;
+    return compact.replace(/[^\d+]/g, '');
+  }
+
   async function signIn(event: FormEvent) {
     event.preventDefault();
-    if (!supabase) return;
+    if (!supabase || busy) return;
     setBusy(true);
-    const identifier = phone.trim();
-    if (authMode === 'member-signup') {
-      const normalizedPhone = identifier.replace(/[^\d+]/g, '');
+    setNotice(null);
+    try {
+      const normalizedPhone = normalizeEgyptianPhone(phone);
       if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
-        setBusy(false); setNotice({ kind: 'bad', text: 'Enter your mobile number in international format, for example +2010XXXXXXXX.' }); return;
+        setNotice({ kind: 'bad', text: 'Enter a valid Egyptian mobile number (010XXXXXXXX) or international number (+2010XXXXXXXX).' });
+        return;
       }
-      if (password.length < 10) {
-        setBusy(false); setNotice({ kind: 'bad', text: 'Use a password with at least 10 characters.' }); return;
+      if (authMode === 'member-signup' && password.length < 10) {
+        setNotice({ kind: 'bad', text: 'Use a password with at least 10 characters.' });
+        return;
       }
-      const result = await supabase.auth.signUp({ phone: normalizedPhone, password });
-      setBusy(false);
-      if (result.error) {
-        setNotice({ kind: 'bad', text: result.error.message });
-      } else if (result.data.session && !result.data.user?.phone_confirmed_at) {
-        await supabase.auth.signOut();
-        setNotice({ kind: 'bad', text: 'SMS phone confirmation is not enabled. The gym administrator must enable Phone Auth and configure an SMS provider before members can create accounts.' });
-      } else if (result.data.session) {
-        setNotice({ kind: 'bad', text: 'The mobile number must be verified by SMS before it can be linked. Enable phone confirmation in Supabase Auth settings.' });
-      } else {
+      if (authMode === 'member-signup') {
+        const result = await supabase.auth.signUp({ phone: normalizedPhone, password });
+        if (result.error) {
+          setNotice({ kind: 'bad', text: result.error.message });
+        } else if (result.data.session && !result.data.user?.phone_confirmed_at) {
+          await supabase.auth.signOut();
+          setNotice({ kind: 'bad', text: 'SMS phone confirmation is not enabled. The gym administrator must enable Phone Auth and configure an SMS provider before members can create accounts.' });
+        } else if (result.data.session) {
+          setNotice({ kind: 'bad', text: 'The mobile number must be verified by SMS before it can be linked. Enable phone confirmation in Supabase Auth settings.' });
+        } else {
+          setMemberSignupPhone(normalizedPhone);
+          setMemberSignupOtp('');
+          setRecoveryStep('member-signup-otp');
+          setNotice({ kind: 'good', text: 'We sent a verification code to your mobile. Enter it to finish creating your GymOS account.' });
+        }
+        return;
+      }
+      const result = authMode === 'login'
+        ? await supabase.auth.signInWithPassword({ phone: normalizedPhone, password })
+        : await supabase.auth.signUp({ phone: normalizedPhone, password });
+      if (result.error) setNotice({ kind: 'bad', text: result.error.message });
+      else if (authMode === 'signup') {
         setMemberSignupPhone(normalizedPhone);
         setMemberSignupOtp('');
         setRecoveryStep('member-signup-otp');
-        setNotice({ kind: 'good', text: 'We sent a verification code to your mobile. Enter it to finish creating your GymOS account.' });
-      }
-      return;
+        setNotice({ kind: 'good', text: 'A verification code was sent to your mobile number. Verify it to finish creating your account.' });
+      } else setNotice(null);
+    } catch (error) {
+      setNotice({ kind: 'bad', text: error instanceof Error ? error.message : 'Login failed. Please try again.' });
+    } finally {
+      setBusy(false);
     }
-    const normalizedPhone = identifier.replace(/[^\d+]/g, '');
-    if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) { setBusy(false); setNotice({ kind: 'bad', text: 'Enter your mobile number in international format, for example +2010XXXXXXXX.' }); return; }
-    const result = authMode === 'login'
-      ? await supabase.auth.signInWithPassword({ phone: normalizedPhone, password })
-      : await supabase.auth.signUp({ phone: normalizedPhone, password });
-    if (result.error) setNotice({ kind: 'bad', text: result.error.message });
-    else if (authMode === 'signup') {
-      setMemberSignupPhone(normalizedPhone); setMemberSignupOtp(''); setRecoveryStep('member-signup-otp');
-      setNotice({ kind: 'good', text: 'A verification code was sent to your mobile number. Verify it to finish creating your account.' });
-    } else setNotice(null);
-    setBusy(false);
   }
-
   async function verifyMemberSignupOtp() {
     if (!supabase || !memberSignupPhone || !memberSignupOtp.trim()) return;
     setBusy(true);
@@ -616,7 +629,7 @@ export default function Dashboard() {
         <input type="tel" inputMode="tel" autoComplete="tel" required value={phone} onChange={e => setPhone(e.target.value)} placeholder="+2010XXXXXXXX" />
       </label>
       <label>Password<input type="password" minLength={authMode === 'member-signup' ? 10 : authMode === 'login' ? 1 : 8} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required value={password} onChange={e => setPassword(e.target.value)} /></label>
-      <button className="button primary" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : authMode === 'member-signup' ? 'Send verification code' : 'Create staff account'}</button>
+      <button type="submit" className="button primary" disabled={busy} aria-disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : authMode === 'member-signup' ? 'Send verification code' : 'Create staff account'}</button>
       {authMode === 'login' && <button type="button" className="text-button" disabled={busy} onClick={() => void startPasswordRecovery()}>Forgot password?</button>}
       {authMode === 'login' ? <>
         <button type="button" className="text-button" onClick={() => { setAuthMode('member-signup'); setRecoveryStep('idle'); setNotice(null); setPassword(''); }}>New gym member? Create account with mobile</button>
