@@ -785,48 +785,51 @@ export default function Dashboard() {
       return;
     }
     setBusy(true);
-    const now = new Date().toISOString();
-    const { data: membership, error: membershipError } = await supabase.from('memberships')
-      .select('id')
-      .eq('member_id', member.id)
-      .eq('status', 'active')
-      .lte('starts_at', now)
-      .gte('ends_at', now)
-      .limit(1)
-      .maybeSingle();
-    if (membershipError) {
+    try {
+      const now = new Date().toISOString();
+      const { data: membership, error: membershipError } = await supabase.from('memberships')
+        .select('id')
+        .eq('member_id', member.id)
+        .eq('status', 'active')
+        .lte('starts_at', now)
+        .gte('ends_at', now)
+        .limit(1)
+        .maybeSingle();
+      if (membershipError) {
+        setNotice({ kind: 'bad', text: 'Could not verify this member subscription: ' + membershipError.message });
+        return;
+      }
+      if (!membership) {
+        setNotice({ kind: 'bad', text: 'This member record is active, but it has no current subscription. Use “Add subscription” on this member first; check-in is blocked until a valid plan is active.' });
+        return;
+      }
+      const reason = window.prompt(`Manual check-in for ${member.first_name} ${member.last_name}. Add a note (optional):`, 'Front desk check-in');
+      if (reason === null) return;
+      const { error } = await supabase.rpc('record_manual_check_in', {
+        p_member_id: member.id,
+        p_branch_id: member.home_branch_id,
+        p_reason: reason,
+      });
+      if (error) {
+        const message = error.message.includes('MEMBER_ALREADY_CHECKED_IN')
+          ? 'This member is already checked in. Use Manual check-out first.'
+          : error.message.includes('MEMBER_CHECKED_IN_AT_ANOTHER_BRANCH')
+            ? 'This member is currently checked in at another branch.'
+            : error.message.includes('ACTIVE_MEMBERSHIP_REQUIRED')
+              ? 'This member has no current active subscription. Add or renew a plan before check-in.'
+              : error.message.includes('BRANCH_CAPACITY_REACHED')
+                ? 'The branch has reached its capacity. Check someone out before admitting another member.'
+                : error.message;
+        setNotice({ kind: 'bad', text: message });
+        return;
+      }
+      setNotice({ kind: 'good', text: `Manual check-in recorded for ${member.first_name} ${member.last_name}.` });
+      await refresh();
+    } catch (error) {
+      setNotice({ kind: 'bad', text: error instanceof Error ? error.message : 'Manual check-in failed. Please try again.' });
+    } finally {
       setBusy(false);
-      setNotice({ kind: 'bad', text: 'Could not verify this member subscription: ' + membershipError.message });
-      return;
     }
-    if (!membership) {
-      setBusy(false);
-      setNotice({ kind: 'bad', text: 'This member record is active, but it has no current subscription. Use “Add subscription” on this member first; check-in is blocked until a valid plan is active.' });
-      return;
-    }
-    const reason = window.prompt(`Manual check-in for ${member.first_name} ${member.last_name}. Add a note (optional):`, 'Front desk check-in');
-    if (reason === null) { setBusy(false); return; }
-    const { error } = await supabase.rpc('record_manual_check_in', {
-      p_member_id: member.id,
-      p_branch_id: member.home_branch_id,
-      p_reason: reason,
-    });
-    setBusy(false);
-    if (error) {
-      const message = error.message.includes('MEMBER_ALREADY_CHECKED_IN')
-        ? 'This member is already checked in. Use Manual check-out first.'
-        : error.message.includes('MEMBER_CHECKED_IN_AT_ANOTHER_BRANCH')
-          ? 'This member is currently checked in at another branch.'
-          : error.message.includes('ACTIVE_MEMBERSHIP_REQUIRED')
-            ? 'This member has no current active subscription. Add or renew a plan before check-in.'
-            : error.message.includes('BRANCH_CAPACITY_REACHED')
-              ? 'The branch has reached its capacity. Check someone out before admitting another member.'
-              : error.message;
-      setNotice({ kind: 'bad', text: message });
-      return;
-    }
-    setNotice({ kind: 'good', text: `Manual check-in recorded for ${member.first_name} ${member.last_name}.` });
-    await refresh();
   }
 
   async function recordManualCheckOut(member: Member) {
@@ -837,23 +840,28 @@ export default function Dashboard() {
     const reason = window.prompt(`Manual check-out for ${member.first_name} ${member.last_name}. Add a note (optional):`, 'Front desk check-out');
     if (reason === null) return;
     setBusy(true);
-    const { error } = await supabase.rpc('record_manual_check_out', {
-      p_member_id: member.id,
-      p_branch_id: member.home_branch_id,
-      p_reason: reason,
-    });
-    setBusy(false);
-    if (error) {
-      const message = error.message.includes('MEMBER_NOT_CHECKED_IN')
-        ? 'This member is not currently checked in.'
-        : error.message.includes('MEMBER_CHECKED_IN_AT_ANOTHER_BRANCH')
-          ? 'This member is checked in at another branch. Check them out at that branch.'
-          : error.message;
-      setNotice({ kind: 'bad', text: message });
-      return;
+    try {
+      const { error } = await supabase.rpc('record_manual_check_out', {
+        p_member_id: member.id,
+        p_branch_id: member.home_branch_id,
+        p_reason: reason,
+      });
+      if (error) {
+        const message = error.message.includes('MEMBER_NOT_CHECKED_IN')
+          ? 'This member is not currently checked in.'
+          : error.message.includes('MEMBER_CHECKED_IN_AT_ANOTHER_BRANCH')
+            ? 'This member is checked in at another branch. Check them out at that branch.'
+            : error.message;
+        setNotice({ kind: 'bad', text: message });
+        return;
+      }
+      setNotice({ kind: 'good', text: `Manual check-out recorded for ${member.first_name} ${member.last_name}.` });
+      await refresh();
+    } catch (error) {
+      setNotice({ kind: 'bad', text: error instanceof Error ? error.message : 'Manual check-out failed. Please try again.' });
+    } finally {
+      setBusy(false);
     }
-    setNotice({ kind: 'good', text: `Manual check-out recorded for ${member.first_name} ${member.last_name}.` });
-    await refresh();
   }
 
   if (!supabase) return <main className="center"><section className="auth-card"><div className="brand-mark">G</div><h1>Connect GymOS</h1><p>Copy <code>apps/admin/.env.example</code> to <code>apps/admin/.env.local</code> and add your Supabase URL and publishable key.</p></section></main>;
