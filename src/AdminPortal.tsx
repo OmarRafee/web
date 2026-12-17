@@ -32,7 +32,7 @@ export default function Dashboard() {
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState('');
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'signup' | 'member-signup'>('login');
   const [adminAccess, setAdminAccess] = useState<'checking' | 'owner' | 'denied'>('checking');
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [guestInvitesEnabled, setGuestInvitesEnabled] = useState(false);
@@ -40,7 +40,9 @@ export default function Dashboard() {
   const [passMode, setPassMode] = useState<'qr' | 'nfc' | 'both'>('qr');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [recoveryStep, setRecoveryStep] = useState<'idle' | 'phone-otp' | 'new-password'>('idle');
+  const [recoveryStep, setRecoveryStep] = useState<'idle' | 'phone-otp' | 'new-password' | 'member-signup-otp'>('idle');
+  const [memberSignupPhone, setMemberSignupPhone] = useState('');
+  const [memberSignupOtp, setMemberSignupOtp] = useState('');
   const [recoveryOtp, setRecoveryOtp] = useState('');
   const [recoveryPassword, setRecoveryPassword] = useState('');
   const [resetTarget, setResetTarget] = useState<Member | null>(null);
@@ -255,15 +257,57 @@ export default function Dashboard() {
     if (!supabase) return;
     setBusy(true);
     const identifier = email.trim();
+    if (authMode === 'member-signup') {
+      const phone = identifier.replace(/[^\d+]/g, '');
+      if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+        setBusy(false); setNotice({ kind: 'bad', text: 'Enter your mobile number in international format, for example +2010XXXXXXXX.' }); return;
+      }
+      if (password.length < 10) {
+        setBusy(false); setNotice({ kind: 'bad', text: 'Use a password with at least 10 characters.' }); return;
+      }
+      const result = await supabase.auth.signUp({ phone, password });
+      setBusy(false);
+      if (result.error) {
+        setNotice({ kind: 'bad', text: result.error.message });
+      } else if (result.data.session && !result.data.user?.phone_confirmed_at) {
+        await supabase.auth.signOut();
+        setNotice({ kind: 'bad', text: 'SMS phone confirmation is not enabled. The gym administrator must enable Phone Auth and configure an SMS provider before members can create accounts.' });
+      } else if (result.data.session) {
+        setNotice({ kind: 'bad', text: 'The mobile number must be verified by SMS before it can be linked. Enable phone confirmation in Supabase Auth settings.' });
+      } else {
+        setMemberSignupPhone(phone);
+        setMemberSignupOtp('');
+        setRecoveryStep('member-signup-otp');
+        setNotice({ kind: 'good', text: 'We sent a verification code to your mobile. Enter it to finish creating your GymOS account.' });
+      }
+      return;
+    }
     const result = authMode === 'login'
       ? (identifier.includes('@')
           ? await supabase.auth.signInWithPassword({ email: identifier.toLowerCase(), password })
-          : await supabase.auth.signInWithPassword({ phone: identifier.replace(/[^\d+]/g, ''), password }))
+          : /^\+[1-9]\d{7,14}$/.test(identifier.replace(/[^\d+]/g, ''))
+            ? await supabase.auth.signInWithPassword({ phone: identifier.replace(/[^\d+]/g, ''), password })
+            : { data: { session: null }, error: { message: 'Enter a mobile number in international format, or use your staff email.' } } as any)
       : await supabase.auth.signUp({ email: identifier.toLowerCase(), password });
     if (result.error) setNotice({ kind: 'bad', text: result.error.message });
-    else if (authMode === 'signup' && !result.data.session) setNotice({ kind: 'good', text: 'Check your email to confirm your account. An organization owner must then assign your staff role.' });
+    else if (authMode === 'signup' && !result.data.session) setNotice({ kind: 'good', text: 'Check your email to confirm your staff account. An organization owner must then assign your staff role.' });
     else setNotice(null);
     setBusy(false);
+  }
+
+  async function verifyMemberSignupOtp() {
+    if (!supabase || !memberSignupPhone || !memberSignupOtp.trim()) return;
+    setBusy(true);
+    const { error } = await supabase.auth.verifyOtp({ phone: memberSignupPhone, token: memberSignupOtp.trim(), type: 'sms' });
+    setBusy(false);
+    if (error) {
+      setNotice({ kind: 'bad', text: error.message });
+      return;
+    }
+    setAuthMode('login');
+    setRecoveryStep('idle');
+    setPassword('');
+    setNotice({ kind: 'good', text: 'Mobile verified. GymOS is now matching your number to your gym membership automatically.' });
   }
 
   async function startPasswordRecovery() {
@@ -527,15 +571,26 @@ export default function Dashboard() {
   if (!supabase) return <main className="center"><section className="auth-card"><div className="brand-mark">G</div><h1>Connect GymOS</h1><p>Copy <code>apps/admin/.env.example</code> to <code>apps/admin/.env.local</code> and add your Supabase URL and publishable key.</p></section></main>;
 
   if (!session) return <main className="center"><form className="auth-card" onSubmit={signIn}>
-    <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p><h1>{authMode === 'login' ? 'Welcome back' : 'Create your login'}</h1>
-    <p className="muted">Use the email or mobile number registered with your GymOS account. New staff accounts need an owner-assigned role.</p>
+    <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p>
+    <h1>{authMode === 'login' ? 'Welcome back' : authMode === 'member-signup' ? 'Create your member account' : 'Create a staff login'}</h1>
+    <p className="muted">{authMode === 'member-signup' ? 'Use the same mobile number saved by your gym. Verify it once by SMS and GymOS will connect your membership automatically.' : authMode === 'signup' ? 'Create a staff login with your email. A gym owner must assign your staff role.' : 'Members sign in with their mobile number and password. Staff can continue using their email.'}</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
-    {recoveryStep === 'idle' ? <>
-      <label>{authMode === 'login' ? 'Email or mobile number' : 'Email'}<input type={authMode === 'login' ? 'text' : 'email'} autoComplete={authMode === 'login' ? 'username' : 'email'} required value={email} onChange={e => setEmail(e.target.value)} placeholder={authMode === 'login' ? 'name@email.com or +2010…' : 'name@email.com'} /></label>
-      <label>Password<input type="password" minLength={authMode === 'login' ? 1 : 8} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required value={password} onChange={e => setPassword(e.target.value)} /></label>
-      <button className="button primary" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create account'}</button>
+    {recoveryStep === 'member-signup-otp' ? <>
+      <p className="muted">Enter the verification code sent to {memberSignupPhone}.</p>
+      <label>SMS verification code<input inputMode="numeric" autoComplete="one-time-code" required value={memberSignupOtp} onChange={e => setMemberSignupOtp(e.target.value)} /></label>
+      <button type="button" className="button primary" disabled={busy || !memberSignupOtp.trim()} onClick={() => void verifyMemberSignupOtp()}>{busy ? 'Verifying…' : 'Verify and connect membership'}</button>
+      <button type="button" className="text-button" onClick={() => { setRecoveryStep('idle'); setMemberSignupOtp(''); setAuthMode('login'); }}>Back to sign in</button>
+    </> : recoveryStep === 'idle' ? <>
+      <label>{authMode === 'member-signup' ? 'Mobile number' : authMode === 'login' ? 'Mobile number or staff email' : 'Staff email'}
+        <input type={authMode === 'signup' ? 'email' : 'text'} autoComplete={authMode === 'signup' ? 'email' : 'username'} required value={email} onChange={e => setEmail(e.target.value)} placeholder={authMode === 'signup' ? 'staff@email.com' : authMode === 'member-signup' ? '+2010XXXXXXXX' : '+2010XXXXXXXX or staff@email.com'} />
+      </label>
+      <label>Password<input type="password" minLength={authMode === 'member-signup' ? 10 : authMode === 'login' ? 1 : 8} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required value={password} onChange={e => setPassword(e.target.value)} /></label>
+      <button className="button primary" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : authMode === 'member-signup' ? 'Send verification code' : 'Create staff account'}</button>
       {authMode === 'login' && <button type="button" className="text-button" disabled={busy} onClick={() => void startPasswordRecovery()}>Forgot password?</button>}
-      <button type="button" className="text-button" onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setRecoveryStep('idle'); setNotice(null); }}>{authMode === 'login' ? 'Create a staff login' : 'Back to sign in'}</button>
+      {authMode === 'login' ? <>
+        <button type="button" className="text-button" onClick={() => { setAuthMode('member-signup'); setRecoveryStep('idle'); setNotice(null); setPassword(''); }}>New gym member? Create account with mobile</button>
+        <button type="button" className="text-button" onClick={() => { setAuthMode('signup'); setRecoveryStep('idle'); setNotice(null); setPassword(''); }}>Create a staff login</button>
+      </> : <button type="button" className="text-button" onClick={() => { setAuthMode('login'); setRecoveryStep('idle'); setNotice(null); setPassword(''); }}>Back to sign in</button>}
     </> : recoveryStep === 'phone-otp' ? <>
       <p className="muted">Enter the verification code sent to {email}.</p>
       <label>SMS verification code<input inputMode="numeric" autoComplete="one-time-code" required value={recoveryOtp} onChange={e => setRecoveryOtp(e.target.value)} /></label>
