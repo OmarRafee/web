@@ -508,7 +508,6 @@ export default function Dashboard() {
         memberId = result.data as string;
         const contactUpdate = await supabase.from('members').update({
           phone: memberPhone,
-          phone_normalized: normalizedDigits,
           external_member_id: externalMemberId,
         }).eq('id', memberId);
         if (contactUpdate.error) throw new Error(`Member was created but saving the mobile number failed: ${contactUpdate.error.message}`);
@@ -520,7 +519,6 @@ export default function Dashboard() {
           first_name: form.first_name.trim(),
           last_name: form.last_name.trim(),
           phone: memberPhone,
-          phone_normalized: normalizedDigits,
           external_member_id: externalMemberId,
           status: 'active',
         }).select('id').single();
