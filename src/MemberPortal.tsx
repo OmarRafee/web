@@ -82,16 +82,20 @@ export default function MemberPortal({session}:{session:Session}){
  function msg(s:string,e=false){setNotice(e?'':s);setError(e?s:'');}
  async function run(fn:()=>any,success:string){setBusy(true);msg('');const r=await fn();setBusy(false);if(r?.error)msg(r.error.message,true);else{msg(success);await load();}}
  async function signOut(){
+  if(busy)return;
   setBusy(true);
-  const { error } = await supabase.auth.signOut({ scope: 'local' });
-  setBusy(false);
-  if (error) setError(`Could not sign out: ${error.message}`);
+  try{
+   const { error } = await supabase.auth.signOut({ scope: 'local' });
+   if(error)throw error;
+   setMember(null);setAccountState(null);setError('');setNotice('');
+  }catch(error){setError(`Could not sign out: ${error instanceof Error?error.message:'Please try again.'}`);}
+  finally{setBusy(false);}
  }
  const card=(title:string,children:any)=><section style={box}><h2 style={{fontSize:18,margin:'0 0 14px',color:'#203329'}}>{title}</h2>{children}</section>;
  const input=(title:string,value:string,change:(v:string)=>void,placeholder:string,type='text')=><label style={{display:'block',fontSize:12,fontWeight:700,color:'#526158',marginBottom:10}}>{title}<input style={field} type={type} inputMode={type==='tel'?'tel':type==='number'?'decimal':undefined} autoComplete={type==='tel'?'tel':undefined} value={value} onChange={e=>change(e.target.value)} placeholder={placeholder}/></label>;
  const action=(title:string,fn:()=>void,secondaryMode=false)=><button style={secondaryMode?secondary:button} disabled={busy} onClick={fn}>{busy?'Please wait…':title}</button>;
  const money=(v:number,c:string)=>new Intl.NumberFormat(undefined,{style:'currency',currency:c||currency,maximumFractionDigits:0}).format(v/100);
- if(accountState) return <main style={{minHeight:'100vh',display:'grid',placeItems:'center',padding:24,background:'#f4f7f3'}}><section style={{...box,maxWidth:460,width:'100%',textAlign:'center'}}><div style={{fontSize:38,marginBottom:12}}>G</div><p style={small}>GYMOS MEMBER ACCESS</p><h1 style={{color:'#182b20'}}>{accountState==='pending'?'Registration awaiting approval':'Registration not approved'}</h1><p style={muted}>{accountState==='pending'?'Your account has been created successfully. A gym administrator must approve your membership before any personal gym information or features become available.':'Your registration was rejected or could not be matched. Please contact the gym reception for help.'}</p>{error&&<p style={{...muted,color:'#a33'}}>{error}</p>}<div style={{display:'flex',gap:10,justifyContent:'center',marginTop:18}}><button style={secondary} onClick={()=>void load()}>Check approval</button><button style={button} onClick={()=>void supabase.auth.signOut({scope:'local'})}>Sign out</button></div></section></main>;
+ if(accountState) return <main style={{minHeight:'100vh',display:'grid',placeItems:'center',padding:24,background:'#f4f7f3'}}><section style={{...box,maxWidth:460,width:'100%',textAlign:'center'}}><div style={{fontSize:38,marginBottom:12}}>G</div><p style={small}>GYMOS MEMBER ACCESS</p><h1 style={{color:'#182b20'}}>{accountState==='pending'?'Registration awaiting approval':'Registration not approved'}</h1><p style={muted}>{accountState==='pending'?'Your account has been created successfully. A gym administrator must approve your membership before any personal gym information or features become available.':'Your registration was rejected or could not be matched. Please contact the gym reception for help.'}</p>{error&&<p style={{...muted,color:'#a33'}}>{error}</p>}<div style={{display:'flex',gap:10,justifyContent:'center',marginTop:18}}><button style={secondary} onClick={()=>void load()}>Check approval</button><button style={button} disabled={busy} onClick={()=>void signOut()}>Sign out</button></div></section></main>;
  if(!member)return <div style={{maxWidth:500,margin:'60px auto',padding:24,...box}}><h1 style={{color:'#203329'}}>Gym membership not linked</h1><p style={muted}>Your account must be approved by the gym and linked to an active membership before you can access the member portal.</p>{error&&<p style={{color:'#b33'}}>{error}</p>}<button style={secondary} onClick={()=>void signOut()}>Sign out</button></div>;
  
  return <div className="member-shell">{navOpen&&<button type="button" className="member-nav-scrim" aria-label="Close navigation" onClick={()=>setNavOpen(false)}/>}<aside className={`member-sidebar ${navOpen?'open':''}`}><div className="member-brand"><span className="member-mark">G</span><span>{gym}<small>MEMBER SPACE</small></span></div><div className="member-identity"><b>{member.first_name} {member.last_name}</b><small>MEMBER · {member.member_number}</small></div><nav>{pages.map(p=><button key={p} className={page===p?'member-nav active':'member-nav'} onClick={()=>{setPage(p);setNavOpen(false);}}>{p}</button>)}</nav><button className="member-signout" onClick={()=>void signOut()}>Sign out</button></aside>
