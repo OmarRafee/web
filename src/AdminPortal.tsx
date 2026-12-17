@@ -145,7 +145,7 @@ export default function Dashboard() {
       setNotice({ kind: 'bad', text: data?.error || error?.message || 'Could not update this account request.' });
       return;
     }
-    setNotice({ kind: 'good', text: action === 'approve' ? `Approved ${request.phone_normalized}. The member can now sign in.` : `Rejected ${request.phone_normalized}.` });
+    setNotice({ kind: 'good', text: action === 'approve' ? `Approved ${displayEgyptianPhone(request.phone_normalized)}. The member can now sign in.` : `Rejected ${displayEgyptianPhone(request.phone_normalized)}.` });
     await refresh();
   }
 
@@ -363,6 +363,13 @@ export default function Dashboard() {
     return `phone-${digits}@members.gymos.invalid`;
   }
 
+  function displayEgyptianPhone(value?: string | null) {
+    if (!value) return '—';
+    const digits = value.replace(/\D/g, '');
+    if (/^201[0125]\d{8}$/.test(digits)) return '0' + digits.slice(2);
+    return value;
+  }
+
   async function signIn(event: FormEvent) {
     event.preventDefault();
     if (!supabase || busy) return;
@@ -423,7 +430,7 @@ export default function Dashboard() {
 
   async function updateMemberPhone(member: Member) {
     if (!supabase) return;
-    const entered = window.prompt('Set the login mobile number for ' + member.first_name + ' ' + member.last_name + '. Enter an Egyptian number such as 01012345678:', member.phone || '010');
+    const entered = window.prompt('Set the login mobile number for ' + member.first_name + ' ' + member.last_name + '. Enter an Egyptian number such as 01012345678:', displayEgyptianPhone(member.phone));
     if (entered === null) return;
     const phone = normalizeEgyptianPhone(entered);
     const normalized = phone.replace(/\D/g, '');
@@ -451,70 +458,94 @@ export default function Dashboard() {
       setNotice({ kind: 'bad', text: data?.message || data?.error || error?.message || 'Could not create this member login.' });
       return;
     }
-    setNotice({ kind: 'good', text: `Login created for ${member.first_name} ${member.last_name}. Mobile: ${data.phone} · Password: ${data.password || data.temporary_password}. Give it to the member privately.` });
+    setNotice({ kind: 'good', text: `Login created for ${member.first_name} ${member.last_name}. Mobile: ${displayEgyptianPhone(data.phone)} · Password: ${data.password || data.temporary_password}. Give it to the member privately.` });
     await refresh();
   }
 
   async function addMember(event: FormEvent) {
     event.preventDefault();
     if (!supabase || !branches[0]) {
-      setNotice({ kind: 'bad', text: 'No active branch is available.' });
-      return;
-    }
-    if (!plans.some(plan => plan.is_active)) {
-      setNotice({ kind: 'bad', text: 'Create an active subscription plan in Settings before adding a member.' });
+      setNotice({ kind: 'bad', text: 'No active branch is available. Refresh the page and try again.' });
       return;
     }
     const memberPhone = normalizeEgyptianPhone(form.phone);
     const normalizedDigits = memberPhone.replace(/\D/g, '');
     if (!/^201[0125]\d{8}$/.test(normalizedDigits)) {
-      setNotice({ kind: 'bad', text: 'Enter a valid Egyptian mobile number, e.g. 01012345678 or +201012345678.' });
+      setNotice({ kind: 'bad', text: 'Enter a valid Egyptian mobile number starting with 01, for example 01012345678.' });
       return;
     }
     if (form.initial_password.length < 8 || form.initial_password.length > 72) {
       setNotice({ kind: 'bad', text: 'Set a member password between 8 and 72 characters.' });
       return;
     }
+    if (!form.first_name.trim() || !form.last_name.trim()) {
+      setNotice({ kind: 'bad', text: 'Enter the member first and last name.' });
+      return;
+    }
+    const selectedPlan = form.plan_id
+      ? plans.find(plan => plan.id === form.plan_id && plan.is_active)
+      : plans.find(plan => plan.is_active);
+    if (form.plan_id && !selectedPlan) {
+      setNotice({ kind: 'bad', text: 'The selected plan is no longer active. Refresh plans or choose another plan.' });
+      return;
+    }
     setBusy(true);
-    const memberNumber = form.member_number.trim() || `GYM-${Date.now().toString().slice(-7)}`;
-    const externalMemberId = form.external_member_id.trim() || null;
-    const result = await supabase.rpc('create_member_with_membership', {
-      p_branch_id: branches[0].id,
-      p_member_number: memberNumber,
-      p_first_name: form.first_name.trim(),
-      p_last_name: form.last_name.trim(),
-      p_email: null,
-      p_plan_id: form.plan_id || plans.find(plan => plan.is_active)?.id,
-    });
-    if (result.error) {
-      setNotice({ kind: 'bad', text: result.error.message });
-      setBusy(false);
-      return;
-    }
-    const memberId = result.data as string;
-    const contactUpdate = await supabase.from('members').update({
-      phone: memberPhone,
-      phone_normalized: normalizedDigits,
-      external_member_id: externalMemberId,
-    }).eq('id', memberId);
-    if (contactUpdate.error) {
-      setNotice({ kind: 'bad', text: `Member was created but saving the phone failed: ${contactUpdate.error.message}. Correct the phone before creating the login.` });
-      setBusy(false);
+    setNotice(null);
+    try {
+      const memberNumber = form.member_number.trim() || \`GYM-\${Date.now().toString().slice(-7)}\`;
+      const externalMemberId = form.external_member_id.trim() || null;
+      let memberId: string;
+      if (selectedPlan) {
+        const result = await supabase.rpc('create_member_with_membership', {
+          p_branch_id: branches[0].id,
+          p_member_number: memberNumber,
+          p_first_name: form.first_name.trim(),
+          p_last_name: form.last_name.trim(),
+          p_email: null,
+          p_plan_id: selectedPlan.id,
+        });
+        if (result.error || !result.data) throw new Error(result.error?.message || 'Could not create the member and subscription.');
+        memberId = result.data as string;
+        const contactUpdate = await supabase.from('members').update({
+          phone: memberPhone,
+          phone_normalized: normalizedDigits,
+          external_member_id: externalMemberId,
+        }).eq('id', memberId);
+        if (contactUpdate.error) throw new Error(\`Member was created but saving the mobile number failed: \${contactUpdate.error.message}\`);
+      } else {
+        const result = await supabase.from('members').insert({
+          organization_id: branches[0].organization_id,
+          home_branch_id: branches[0].id,
+          member_number: memberNumber,
+          first_name: form.first_name.trim(),
+          last_name: form.last_name.trim(),
+          phone: memberPhone,
+          phone_normalized: normalizedDigits,
+          external_member_id: externalMemberId,
+          status: 'active',
+        }).select('id').single();
+        if (result.error || !result.data) throw new Error(result.error?.message || 'Could not create the member record.');
+        memberId = result.data.id;
+      }
+      const account = await supabase.functions.invoke('create-member-login', {
+        body: { member_id: memberId, password: form.initial_password },
+      });
+      if (account.error || account.data?.error) {
+        throw new Error(\`Member record \${memberNumber} was created, but login creation failed: \${account.data?.message || account.data?.error || account.error?.message || 'Unknown error'}. Open Members and use Create login to retry.\`);
+      }
+      setNotice({
+        kind: 'good',
+        text: \`Member created successfully. Mobile: \${displayEgyptianPhone(memberPhone)} · Password: \${account.data.password || form.initial_password}. \${selectedPlan ? 'Subscription assigned: ' + selectedPlan.name + '.' : 'No subscription assigned yet; add one from the Members page when ready.'}\`,
+      });
+      setForm({ first_name: '', last_name: '', phone: '', initial_password: '', member_number: '', external_member_id: '', plan_id: '' });
+      setShowForm(false);
       await refresh();
-      return;
+    } catch (error) {
+      setNotice({ kind: 'bad', text: error instanceof Error ? error.message : 'Could not create the member. Please try again.' });
+      await refresh();
+    } finally {
+      setBusy(false);
     }
-    const account = await supabase.functions.invoke('create-member-login', {
-      body: { member_id: memberId, password: form.initial_password },
-    });
-    if (account.error || account.data?.error) {
-      setNotice({ kind: 'bad', text: `Member and subscription were created, but login creation failed: ${account.data?.message || account.data?.error || account.error?.message || 'Unknown error'}. Use Create login from the member row to retry.` });
-    } else {
-      setNotice({ kind: 'good', text: `Member created with subscription. Login: ${memberPhone} · Password: ${account.data.password}. The member can sign in immediately.` });
-    }
-    setForm({ first_name: '', last_name: '', phone: '', initial_password: '', member_number: '', external_member_id: '', plan_id: '' });
-    setShowForm(false);
-    setBusy(false);
-    await refresh();
   }
   async function importInBodyCsv(file: File) {
     if (!supabase || !branches[0]) return;
@@ -725,7 +756,7 @@ export default function Dashboard() {
   if (adminAccess === 'checking') return <main className="center"><section className="auth-card"><h1>Checking admin access</h1><p className="muted">GymOS verifies your owner role before loading private gym records.</p></section></main>;
   if (adminAccess !== 'owner') return <main className="center"><section className="auth-card"><h1>Admin access only</h1><p className="muted">This dashboard is restricted to active gym owners. Sign in with an owner account or ask the current owner to grant access.</p><button className="button secondary" onClick={signOut}>Sign out</button></section></main>;
 
-  const pendingAccountPanel = accountRequests.length ? <section className="panel table-panel" style={{ marginBottom: 18 }}><div className="panel-heading"><div><h2>Pending account approvals ({accountRequests.length})</h2><p>Approve only after confirming the person's identity and gym membership.</p></div><button className="button secondary" disabled={busy} onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MOBILE NUMBER</th><th>REGISTERED</th><th>STATUS</th><th>REVIEW</th></tr></thead><tbody>{accountRequests.map(request => <tr key={request.id}><td>{request.phone_normalized}</td><td>{new Date(request.created_at).toLocaleString()}</td><td><span className="status pending">Pending</span></td><td><button className="text-button" disabled={busy} onClick={() => void reviewMemberAccount(request, 'approve')}>Approve</button><button className="text-button" disabled={busy} onClick={() => void reviewMemberAccount(request, 'reject')}>Reject</button></td></tr>)}</tbody></table></div></section> : null;
+  const pendingAccountPanel = accountRequests.length ? <section className="panel table-panel" style={{ marginBottom: 18 }}><div className="panel-heading"><div><h2>Pending account approvals ({accountRequests.length})</h2><p>Approve only after confirming the person's identity and gym membership.</p></div><button className="button secondary" disabled={busy} onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MOBILE NUMBER</th><th>REGISTERED</th><th>STATUS</th><th>REVIEW</th></tr></thead><tbody>{accountRequests.map(request => <tr key={request.id}><td>{displayEgyptianPhone(request.phone_normalized)}</td><td>{new Date(request.created_at).toLocaleString()}</td><td><span className="status pending">Pending</span></td><td><button className="text-button" disabled={busy} onClick={() => void reviewMemberAccount(request, 'approve')}>Approve</button><button className="text-button" disabled={busy} onClick={() => void reviewMemberAccount(request, 'reject')}>Reject</button></td></tr>)}</tbody></table></div></section> : null;
   const visibleMembers = members.filter(m => `${m.first_name} ${m.last_name} ${m.member_number} ${m.phone ?? ''} ${m.external_member_id ?? ''}`.toLowerCase().includes(search.toLowerCase()));
   const activeCount = stats.activeMemberships;
   const nav = (id: typeof activePage, label: string, icon: string) => <a className={`nav-item ${activePage === id ? 'selected' : ''}`} href={`#${id}`} onClick={(event) => { event.preventDefault(); setActivePage(id); setMobileNavOpen(false); }}><span>{icon}</span><span>{label}</span>{id === 'members' && <b>{members.length}</b>}</a>;
@@ -734,13 +765,13 @@ export default function Dashboard() {
     : 'No capacity data';
   return <main className="layout">
     {mobileNavOpen && <button type="button" aria-label="Close navigation" className="mobile-nav-scrim" onClick={() => setMobileNavOpen(false)} />}<aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('coaches','Coaches','♟')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}{nav('settings','Check-in options','⚙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
-    <section className="main"><header className="topbar"><button type="button" className="mobile-menu-button" aria-label="Open navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}>{mobileNavOpen ? '×' : '☰'}</button><span>Workspace <b>/</b> Overview</span><span className="profile">{session.user.phone || 'Gym administrator'}</span></header><div className="content"><div className="heading"><div><p className="eyebrow">YOUR GYM, AT A GLANCE</p><h1>Good day 👋</h1><p className="muted">A clear view of your members and daily operations.</p></div><button className="button primary" onClick={() => { setNotice(null); setShowForm(!showForm); }}>＋ Add member</button></div>
+    <section className="main"><header className="topbar"><button type="button" className="mobile-menu-button" aria-label="Open navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}>{mobileNavOpen ? '×' : '☰'}</button><span>Workspace <b>/</b> Overview</span><span className="profile">{displayEgyptianPhone(session.user.phone) === '—' ? 'Gym administrator' : displayEgyptianPhone(session.user.phone)}</span></header><div className="content"><div className="heading"><div><p className="eyebrow">YOUR GYM, AT A GLANCE</p><h1>Good day 👋</h1><p className="muted">A clear view of your members and daily operations.</p></div><button className="button primary" onClick={() => { setNotice(null); setShowForm(!showForm); }}>＋ Add member</button></div>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
-    {showForm && <section className="panel member-form"><div className="panel-heading"><div><h2>Add a member</h2><p>Create the GymOS record and attach a membership. Members can register using the mobile number saved here. Their portal access stays locked until an admin approves their request.</p></div><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Close</button></div><form onSubmit={addMember} className="form-grid"><label>First name<input required maxLength={80} value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} /></label><label>Last name<input required maxLength={80} value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} /></label><label>Mobile number<input type="tel" inputMode="tel" autoComplete="tel" required value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="01012345678" /></label><label>Initial password<input type="password" autoComplete="new-password" minLength={8} maxLength={72} required value={form.initial_password} onChange={e => setForm({ ...form, initial_password: e.target.value })} placeholder="Set the member's login password" /></label><label>GymOS member number (optional)<input maxLength={64} value={form.member_number} onChange={e => setForm({ ...form, member_number: e.target.value })} placeholder="Auto-generated if empty" /></label><label>External system member ID (optional)<input maxLength={120} value={form.external_member_id} onChange={e => setForm({ ...form, external_member_id: e.target.value })} placeholder="ID from your existing gym software" /></label><label>Membership plan<select value={form.plan_id} onChange={e => setForm({ ...form, plan_id: e.target.value })}><option value="">Use first active plan</option>{plans.filter(plan => plan.is_active).map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency}</option>)}</select></label><button className="button primary" disabled={busy || !branches.length || !plans.length}>{busy ? 'Creating member…' : 'Create member'}</button></form></section>}
+    {showForm && <section className="panel member-form"><div className="panel-heading"><div><h2>Add a member</h2><p>Create the member and set their password now. You can assign a subscription now or add one later from the Members page. Use Egyptian mobile numbers starting with 01.</p></div><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Close</button></div><form onSubmit={addMember} className="form-grid"><label>First name<input required maxLength={80} value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} /></label><label>Last name<input required maxLength={80} value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} /></label><label>Mobile number<input type="tel" inputMode="tel" autoComplete="tel" required value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="01012345678" /></label><label>Initial password<input type="password" autoComplete="new-password" minLength={8} maxLength={72} required value={form.initial_password} onChange={e => setForm({ ...form, initial_password: e.target.value })} placeholder="Set the member's login password" /></label><label>GymOS member number (optional)<input maxLength={64} value={form.member_number} onChange={e => setForm({ ...form, member_number: e.target.value })} placeholder="Auto-generated if empty" /></label><label>External system member ID (optional)<input maxLength={120} value={form.external_member_id} onChange={e => setForm({ ...form, external_member_id: e.target.value })} placeholder="ID from your existing gym software" /></label><label>Membership plan<select value={form.plan_id} onChange={e => setForm({ ...form, plan_id: e.target.value })}><option value="">Use first active plan</option>{plans.filter(plan => plan.is_active).map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency}</option>)}</select></label><button className="button primary" disabled={busy || !branches.length}>{busy ? 'Creating member…' : 'Create member'}</button></form></section>}
     {subscriptionTarget && <div className="modal-backdrop"><section className="panel reset-modal"><div className="panel-heading"><div><h2>Create subscription</h2><p>{subscriptionTarget.first_name} {subscriptionTarget.last_name} · {subscriptionTarget.member_number}</p></div><button type="button" className="button secondary" onClick={() => setSubscriptionTarget(null)}>Close</button></div><form onSubmit={createMemberSubscription} className="form-grid"><label>Plan<select required value={subscriptionForm.plan_id} onChange={e => setSubscriptionForm(v => ({ ...v, plan_id: e.target.value }))}><option value="">Choose a plan</option>{plans.filter(plan => plan.is_active).map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency} · {plan.duration_days} days · {plan.guest_passes_per_period} guests</option>)}</select></label><label>Starts on<input type="date" required value={subscriptionForm.starts_on} onChange={e => setSubscriptionForm(v => ({ ...v, starts_on: e.target.value }))} /></label><label>Payment method<select value={subscriptionForm.payment_method} onChange={e => setSubscriptionForm(v => ({ ...v, payment_method: e.target.value }))}><option value="cash">Cash</option><option value="instapay">Instapay</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></select></label><label>Payment status<select value={subscriptionForm.payment_status} onChange={e => setSubscriptionForm(v => ({ ...v, payment_status: e.target.value as 'paid' | 'pending' }))}><option value="paid">Paid</option><option value="pending">Pending</option></select></label><button className="button primary" disabled={busy || !plans.some(plan => plan.is_active)}>{busy ? 'Creating…' : 'Create subscription'}</button></form></section></div>}
     {resetTarget && <div className="modal-backdrop"><section className="panel reset-modal"><div className="panel-heading"><div><h2>Reset member password</h2><p>{resetTarget.first_name} {resetTarget.last_name} · {resetTarget.member_number}</p></div><button type="button" className="button secondary" onClick={() => setResetTarget(null)}>Close</button></div><p className="muted">Set a temporary password. The member must replace it before they can enter the website.</p><form onSubmit={event => { event.preventDefault(); void resetMemberPassword(resetTarget, temporaryPassword); }} className="form-grid"><label style={{ gridColumn: '1 / -1' }}>Temporary password<input type="password" autoComplete="new-password" minLength={10} maxLength={72} required value={temporaryPassword} onChange={e => setTemporaryPassword(e.target.value)} placeholder="At least 10 characters" /></label><button className="button primary" disabled={busy || temporaryPassword.length < 10}>{busy ? 'Resetting…' : 'Set temporary password'}</button></form></section></div>}
     {activePage === 'overview' && <><div className="stats"><article className="panel stat"><span>Members</span><strong>{members.length}</strong><small>Database records visible to your role</small></article><article className="panel stat"><span>Active memberships</span><strong>{activeCount}</strong><small>Active on today’s date</small></article><article className="panel stat"><span>Total visits</span><strong>{stats.totalVisits}</strong><small>All recorded member check-ins</small></article><article className="panel stat"><span>Check-ins today</span><strong>{stats.todayCheckins}</strong><small>Attendance events recorded today</small></article><article className="panel stat"><span>Latest occupancy</span><strong>{liveOccupancy}</strong><small>{stats.occupancyUpdated ? `Feed updated ${new Date(stats.occupancyUpdated).toLocaleTimeString()}` : 'Awaiting the first occupancy snapshot'}</small></article></div><div className="overview-grid"><section className="panel table-panel"><div className="panel-heading"><div><h2>Recent attendance</h2><p>Latest records read from the database.</p></div><button className="button secondary" onClick={() => setActivePage('attendance')}>View all</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>BRANCH</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.slice(0,5).map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id.slice(0,8)}</td><td>{v.branches?.name ?? v.branch_id.slice(0,8)}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>Upcoming classes</h2><p>Scheduled in your permitted organization.</p></div><button className="button secondary" onClick={() => setActivePage('classes')}>View all</button></div>{classes.slice(0,4).map(c=><div className="mini-row" key={c.id}><span><strong>{c.title}</strong><small>{new Date(c.starts_at).toLocaleString()}</small></span><b>{c.capacity} spots</b></div>)}{!classes.length&&<p className="empty">No upcoming classes.</p>}</section></div></>}
-    {activePage === 'members' && <>{pendingAccountPanel}<section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, mobile number or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>MOBILE NUMBER</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{m.phone || '—'}</td><td><span className="muted">Phone + password login</span><button className="text-button" disabled={busy} onClick={() => void updateMemberPhone(m)}>{m.phone ? 'Update mobile' : 'Add mobile number'}</button><button className="text-button" disabled={busy || !m.phone} onClick={() => void createMemberLogin(m)}>Create login</button><button className="text-button" disabled={busy || !plans.some(plan => plan.is_active)} onClick={() => { setSubscriptionTarget(m); setSubscriptionForm({ plan_id: plans.find(plan => plan.is_active)?.id || '', starts_on: new Date().toISOString().slice(0, 10), payment_method: 'cash', payment_status: 'paid' }); }}>Add subscription</button><button className="text-button" disabled={busy} onClick={() => { setResetTarget(m); setTemporaryPassword(''); }}>Set temporary password</button><button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section></>}
+    {activePage === 'members' && <>{pendingAccountPanel}<section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, mobile number or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>MOBILE NUMBER</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{displayEgyptianPhone(m.phone)}</td><td><span className="muted">Phone + password login</span><button className="text-button" disabled={busy} onClick={() => void updateMemberPhone(m)}>{m.phone ? 'Update mobile' : 'Add mobile number'}</button><button className="text-button" disabled={busy || !m.phone} onClick={() => void createMemberLogin(m)}>Create login</button><button className="text-button" disabled={busy || !plans.some(plan => plan.is_active)} onClick={() => { setSubscriptionTarget(m); setSubscriptionForm({ plan_id: plans.find(plan => plan.is_active)?.id || '', starts_on: new Date().toISOString().slice(0, 10), payment_method: 'cash', payment_status: 'paid' }); }}>Add subscription</button><button className="text-button" disabled={busy} onClick={() => { setResetTarget(m); setTemporaryPassword(''); }}>Set temporary password</button><button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section></>}
     {activePage === 'attendance' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Attendance</h2><p>Database feed. QR scans are one-time and validated server-side.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER ID</th><th>BRANCH ID</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id}</td><td>{v.branches?.name ?? v.branch_id}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section>}
     {activePage === 'invitations' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Guest invitations</h2><p>Upcoming guests registered by members, subject to each gym’s invitation setting.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>GUEST</th><th>CONTACT</th><th>MEMBER HOST</th><th>VISIT DATE</th><th>STATUS</th></tr></thead><tbody>{invitations.map(invite=><tr key={invite.id}><td>{invite.guest_name}</td><td>{invite.guest_phone ?? '—'}</td><td>{invite.members ? `${invite.members.first_name} ${invite.members.last_name} · ${invite.members.member_number}` : 'Member'}</td><td>{new Date(`${invite.visit_on}T12:00:00`).toLocaleDateString()}</td><td>{invite.status}</td></tr>)}{!invitations.length&&<tr><td colSpan={5} className="empty">No upcoming guest invitations.</td></tr>}</tbody></table></div></section>}
     {activePage === 'feedback' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Member feedback</h2><p>Ratings and comments submitted in the member app.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>TOPIC</th><th>RATING</th><th>COMMENT</th><th>RECEIVED</th><th>STATUS</th></tr></thead><tbody>{feedbackRows.map(row=><tr key={row.id}><td>{row.members ? `${row.members.first_name} ${row.members.last_name} · ${row.members.member_number}` : 'Member'}</td><td>{row.category}</td><td>{'★'.repeat(row.rating)}</td><td>{row.message}</td><td>{new Date(row.created_at).toLocaleString()}</td><td><select aria-label="Feedback status" value={row.status} onChange={e => void updateFeedbackStatus(row,e.target.value)}><option value="new">New</option><option value="reviewed">Reviewed</option><option value="closed">Closed</option></select></td></tr>)}{!feedbackRows.length&&<tr><td colSpan={6} className="empty">No member feedback received yet.</td></tr>}</tbody></table></div></section>}
