@@ -51,7 +51,6 @@ export default function App() {
   const [recoveryMode,setRecoveryMode]=useState(false);
   const [securityRefresh,setSecurityRefresh]=useState(0);
   useEffect(()=>{
-    supabase.auth.getSession().then(({data})=>setSession(data.session));
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,current)=>{
       setSession(current);
       if(event==='PASSWORD_RECOVERY') setRecoveryMode(true);
