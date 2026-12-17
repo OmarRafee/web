@@ -282,7 +282,7 @@ export default function Dashboard() {
       }
       return;
     }
-    const phone = identifier.replace(/[^\d+]/g, '');
+    const normalizedPhone = identifier.replace(/[^\d+]/g, '');
     if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) { setBusy(false); setNotice({ kind: 'bad', text: 'Enter your mobile number in international format, for example +2010XXXXXXXX.' }); return; }
     const result = authMode === 'login'
       ? await supabase.auth.signInWithPassword({ phone: normalizedPhone, password })
