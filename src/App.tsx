@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import AdminPortal from './AdminPortal';
 import MemberPortal from './MemberPortal';
@@ -6,13 +6,55 @@ import { supabase } from './lib/supabase';
 import './member.css';
 
 type Access = 'checking' | 'staff' | 'member' | 'both' | 'unlinked';
+
+function PasswordScreen({ mode, onComplete }: { mode: 'recovery' | 'forced'; onComplete: () => void }) {
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(''); setSuccess('');
+    if (password.length < 10) { setError('Use at least 10 characters for your new password.'); return; }
+    if (password !== confirm) { setError('The passwords do not match.'); return; }
+    setBusy(true);
+    const changed = await supabase.auth.updateUser({ password });
+    if (changed.error) { setBusy(false); setError(changed.error.message); return; }
+    const completed = await supabase.functions.invoke('complete-member-password-change');
+    if (completed.error || completed.data?.error) {
+      setBusy(false); setError(completed.data?.error || completed.error?.message || 'Could not complete the password update. Please try again.'); return;
+    }
+    const refreshed = await supabase.auth.refreshSession();
+    setBusy(false);
+    if (refreshed.error) { setError(refreshed.error.message); return; }
+    setSuccess('Your password has been updated.');
+    onComplete();
+  }
+  return <main className="center"><form className="auth-card" onSubmit={submit}>
+    <div className="brand-mark">G</div><p className="eyebrow">GYMOS ACCOUNT SECURITY</p>
+    <h1>{mode === 'forced' ? 'Change your temporary password' : 'Choose a new password'}</h1>
+    <p className="muted">{mode === 'forced' ? 'Your gym administrator reset your password. Set a private password now before continuing to GymOS.' : 'Choose a new password to finish recovering your GymOS account.'}</p>
+    {error && <p className="notice bad">{error}</p>}{success && <p className="notice good">{success}</p>}
+    <label>New password<input type="password" autoComplete="new-password" minLength={10} required value={password} onChange={e => setPassword(e.target.value)} /></label>
+    <label>Confirm new password<input type="password" autoComplete="new-password" minLength={10} required value={confirm} onChange={e => setConfirm(e.target.value)} /></label>
+    <button className="button primary" disabled={busy}>{busy ? 'Updating password…' : 'Save new password'}</button>
+    <button type="button" className="text-button" onClick={() => void supabase.auth.signOut()}>Sign out</button>
+  </form></main>;
+}
+
 export default function App() {
   const [session,setSession]=useState<Session|null>(null);
   const [access,setAccess]=useState<Access>('checking');
   const [choice,setChoice]=useState<'staff'|'member'|null>(null);
+  const [recoveryMode,setRecoveryMode]=useState(false);
+  const [securityRefresh,setSecurityRefresh]=useState(0);
   useEffect(()=>{
     supabase.auth.getSession().then(({data})=>setSession(data.session));
-    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,current)=>setSession(current));
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((event,current)=>{
+      setSession(current);
+      if(event==='PASSWORD_RECOVERY') setRecoveryMode(true);
+    });
     return ()=>subscription.unsubscribe();
   },[]);
   useEffect(()=>{
@@ -31,7 +73,9 @@ export default function App() {
     }
     void check();
     return ()=>{alive=false;};
-  },[session?.user.id]);
+  },[session?.user.id,securityRefresh]);
+  if(recoveryMode && session) return <PasswordScreen mode="recovery" onComplete={()=>{setRecoveryMode(false);setSecurityRefresh(v=>v+1);}}/>;
+  if(session?.user.app_metadata?.force_password_change === true) return <PasswordScreen mode="forced" onComplete={()=>setSecurityRefresh(v=>v+1)}/>;
   if(!session)return <AdminPortal/>;
   if(access==='checking')return <div className="center"><div className="auth-card">Loading your GymOS workspace…</div></div>;
   if(access==='staff')return <AdminPortal/>;
