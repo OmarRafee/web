@@ -272,7 +272,7 @@ export default function Dashboard() {
     const rawIdentifier = email.trim();
     const identifier = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase() : rawIdentifier.replace(/[^\d+]/g, '');
     if (identifier.includes('@')) {
-      const { error } = await supabase.auth.resetPasswordForEmail(identifier.toLowerCase(), { redirectTo: window.location.origin });
+      const { error } = await supabase.auth.resetPasswordForEmail(identifier.toLowerCase(), { redirectTo: window.location.href.split('#')[0] });
       setBusy(false);
       setNotice(error ? { kind: 'bad', text: error.message } : { kind: 'good', text: 'If an account exists for this email, a secure password-reset link has been sent. Open it on this website to choose a new password.' });
       return;
