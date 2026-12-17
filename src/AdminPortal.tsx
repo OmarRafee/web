@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
+import OperationsPortal from './OperationsPortal';
 
 type Member = { id: string; member_number: string; first_name: string; last_name: string; email: string | null; external_member_id?: string | null; status: string; home_branch_id: string | null };
 type Branch = { id: string; organization_id: string; name: string; capacity: number | null };
@@ -26,7 +27,7 @@ export default function Dashboard() {
   const [classTypes, setClassTypes] = useState<ClassType[]>([]);
   const [trainers, setTrainers] = useState<Trainer[]>([]);
   const [stats, setStats] = useState({ activeMemberships: 0, todayCheckins: 0, totalVisits: 0, inside: null as number | null, capacity: null as number | null, occupancyUpdated: '' });
-  const [activePage, setActivePage] = useState<'overview' | 'members' | 'attendance' | 'classes' | 'inbody' | 'invitations' | 'feedback' | 'settings'>('overview');
+  const [activePage, setActivePage] = useState<'overview' | 'members' | 'attendance' | 'classes' | 'inbody' | 'invitations' | 'feedback' | 'settings' | 'operations'>('overview');
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -442,7 +443,7 @@ export default function Dashboard() {
     ? `${Math.max(0, Math.min(100, Math.round((stats.inside / stats.capacity) * 100)))}%`
     : 'No capacity data';
   return <main className="layout">
-    <aside className="sidebar"><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}{nav('settings','Check-in options','⚙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
+    <aside className="sidebar"><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}{nav('settings','Check-in options','⚙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
     <section className="main"><header className="topbar"><span>Workspace <b>/</b> Overview</span><span className="profile">{session.user.email}</span></header><div className="content"><div className="heading"><div><p className="eyebrow">YOUR GYM, AT A GLANCE</p><h1>Good day 👋</h1><p className="muted">A clear view of your members and daily operations.</p></div><button className="button primary" onClick={() => { setNotice(null); setShowForm(!showForm); }}>＋ Add member</button></div>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     {showForm && <section className="panel member-form"><div className="panel-heading"><div><h2>Add a member</h2><p>Create the GymOS record, attach a membership, and generate a one-time account-linking code.</p></div><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Close</button></div><form onSubmit={addMember} className="form-grid"><label>First name<input required maxLength={80} value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} /></label><label>Last name<input required maxLength={80} value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} /></label><label>Email (optional)<input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></label><label>GymOS member number (optional)<input maxLength={64} value={form.member_number} onChange={e => setForm({ ...form, member_number: e.target.value })} placeholder="Auto-generated if empty" /></label><label>External system member ID (optional)<input maxLength={120} value={form.external_member_id} onChange={e => setForm({ ...form, external_member_id: e.target.value })} placeholder="ID from your existing gym software" /></label><label>Membership plan<select required value={form.plan_id} onChange={e => setForm({ ...form, plan_id: e.target.value })}><option value="">Use first active plan</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency}</option>)}</select></label><button className="button primary" disabled={busy || !branches.length || !plans.length}>{busy ? 'Creating member…' : 'Create member and link code'}</button></form></section>}
@@ -501,6 +502,7 @@ export default function Dashboard() {
       </section>
       <section className="panel table-panel"><h2>Current pilot data</h2><p>All displayed metrics are fetched from Supabase. Seed records are synthetic.</p><div className="mini-row"><span><strong>Supabase project</strong><small>GymOS · Frankfurt</small></span><b>Connected</b></div><div className="mini-row"><span><strong>Branch</strong><small>{branches[0]?.name ?? 'No branch in your scope'}</small></span><b>{branches.length}</b></div></section>
     </div>}
+    {activePage === 'operations' && <OperationsPortal branches={branches} members={members} trainers={trainers} userId={session.user.id} />}
     <p className="disclaimer">Dashboard access is enforced by Supabase Auth and row-level security. Counts are live database queries; seeded rows are synthetic examples, not real gym activity.</p>
     </div></section>
   </main>;
