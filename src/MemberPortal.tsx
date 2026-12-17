@@ -13,7 +13,7 @@ const secondary:any={...button,background:'#edf4ed',color:'#294d35'};
 const muted:any={color:'#78877e',fontSize:13,lineHeight:1.6};
 const small:any={fontSize:10,letterSpacing:1.1,fontWeight:800,color:'#7b8b80'};
 const date=(v:string)=>new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
-const displayEgyptianPhone=(value?:string|null)=>{if(!value)return '—';const d=value.replace(/\\D/g,'');return /^201[0125]\\d{8}$/.test(d)?'0'+d.slice(2):value;};
+const displayEgyptianPhone=(value?:string|null)=>{if(!value)return '—';const d=value.replace(/\D/g,'');return /^201[0125]\d{8}$/.test(d)?'0'+d.slice(2):value;};
 export default function MemberPortal({session}:{session:Session}){
  const [page,setPage]=useState<Page>('Home'),[member,setMember]=useState<Member|null>(null),[gym,setGym]=useState('GymOS'),[currency,setCurrency]=useState('EGP'),[navOpen,setNavOpen]=useState(false),[accountState,setAccountState]=useState<'pending'|'rejected'|null>(null);
  const [occupancy,setOccupancy]=useState<any>(null),[memberships,setMemberships]=useState<any[]>([]),[plans,setPlans]=useState<any[]>([]),[classes,setClasses]=useState<any[]>([]),[bookings,setBookings]=useState<any[]>([]);
