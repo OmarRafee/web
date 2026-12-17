@@ -314,8 +314,8 @@ export default function Dashboard() {
     if (!supabase || !phone.trim()) { setNotice({ kind: 'bad', text: 'Enter the mobile number used for this account.' }); return; }
     setBusy(true);
     const rawIdentifier = phone.trim();
-    const identifier = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase() : rawIdentifier.replace(/[^\d+]/g, '');
-        if (!/^\+[1-9]\d{7,14}$/.test(identifier)) {
+    const identifier = rawIdentifier.replace(/[^\d+]/g, '');
+    if (!/^\+[1-9]\d{7,14}$/.test(identifier)) {
       setBusy(false); setNotice({ kind: 'bad', text: 'Enter the mobile number in international format, for example +2010XXXXXXXX.' }); return;
     }
     const { error } = await supabase.auth.signInWithOtp({ phone: identifier, options: { shouldCreateUser: false } });
