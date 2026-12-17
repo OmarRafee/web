@@ -1,6 +1,26 @@
 -- GymOS finance and personal training operations.
 -- Applied to Supabase project igzrdlxxwcrpsvphqyiw.
 
+create table if not exists public.personal_training_sessions (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  branch_id uuid not null,
+  member_id uuid not null,
+  trainer_id uuid not null,
+  scheduled_at timestamptz not null,
+  duration_minutes integer not null default 60 check (duration_minutes between 15 and 240),
+  price_minor bigint not null default 0 check (price_minor >= 0),
+  currency char(3) not null default 'EGP',
+  status text not null default 'booked' check (status in ('booked','completed','cancelled','no_show')),
+  notes text,
+  created_by uuid references auth.users(id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint pt_sessions_org_branch_fk foreign key (organization_id, branch_id) references public.branches(organization_id,id),
+  constraint pt_sessions_org_member_fk foreign key (organization_id, member_id) references public.members(organization_id,id),
+  constraint pt_sessions_org_trainer_fk foreign key (organization_id, trainer_id) references public.trainers(organization_id,id)
+);
+
 create table if not exists public.payments (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
@@ -22,25 +42,6 @@ create table if not exists public.payments (
   constraint payments_org_membership_fk foreign key (organization_id, membership_id) references public.memberships(organization_id,id)
 );
 
-create table if not exists public.personal_training_sessions (
-  id uuid primary key default gen_random_uuid(),
-  organization_id uuid not null references public.organizations(id) on delete cascade,
-  branch_id uuid not null,
-  member_id uuid not null,
-  trainer_id uuid not null,
-  scheduled_at timestamptz not null,
-  duration_minutes integer not null default 60 check (duration_minutes between 15 and 240),
-  price_minor bigint not null default 0 check (price_minor >= 0),
-  currency char(3) not null default 'EGP',
-  status text not null default 'booked' check (status in ('booked','completed','cancelled','no_show')),
-  notes text,
-  created_by uuid references auth.users(id),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  constraint pt_sessions_org_branch_fk foreign key (organization_id, branch_id) references public.branches(organization_id,id),
-  constraint pt_sessions_org_member_fk foreign key (organization_id, member_id) references public.members(organization_id,id),
-  constraint pt_sessions_org_trainer_fk foreign key (organization_id, trainer_id) references public.trainers(organization_id,id)
-);
 
 alter table public.payments enable row level security;
 alter table public.personal_training_sessions enable row level security;
