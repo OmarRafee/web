@@ -38,7 +38,7 @@ export default function Dashboard() {
   const [guestInvitesEnabled, setGuestInvitesEnabled] = useState(false);
   const [guestInviteLimit, setGuestInviteLimit] = useState(1);
   const [passMode, setPassMode] = useState<'qr' | 'nfc' | 'both'>('qr');
-  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [recoveryStep, setRecoveryStep] = useState<'idle' | 'phone-otp' | 'new-password' | 'member-signup-otp'>('idle');
   const [memberSignupPhone, setMemberSignupPhone] = useState('');
@@ -256,7 +256,7 @@ export default function Dashboard() {
     event.preventDefault();
     if (!supabase) return;
     setBusy(true);
-    const identifier = email.trim();
+    const identifier = phone.trim();
     if (authMode === 'member-signup') {
       const phone = identifier.replace(/[^\d+]/g, '');
       if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
@@ -311,9 +311,9 @@ export default function Dashboard() {
   }
 
   async function startPasswordRecovery() {
-    if (!supabase || !email.trim()) { setNotice({ kind: 'bad', text: 'Enter the mobile number used for this account.' }); return; }
+    if (!supabase || !phone.trim()) { setNotice({ kind: 'bad', text: 'Enter the mobile number used for this account.' }); return; }
     setBusy(true);
-    const rawIdentifier = email.trim();
+    const rawIdentifier = phone.trim();
     const identifier = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase() : rawIdentifier.replace(/[^\d+]/g, '');
         if (!/^\+[1-9]\d{7,14}$/.test(identifier)) {
       setBusy(false); setNotice({ kind: 'bad', text: 'Enter the mobile number in international format, for example +2010XXXXXXXX.' }); return;
@@ -328,7 +328,7 @@ export default function Dashboard() {
     if (!supabase || !recoveryOtp.trim()) return;
     setBusy(true);
     window.sessionStorage.setItem('gymos-phone-password-recovery', '1');
-    const { error } = await supabase.auth.verifyOtp({ phone: email.trim().replace(/[^\d+]/g, ''), token: recoveryOtp.trim(), type: 'sms' });
+    const { error } = await supabase.auth.verifyOtp({ phone: phone.trim().replace(/[^\d+]/g, ''), token: recoveryOtp.trim(), type: 'sms' });
     setBusy(false);
     if (error) { window.sessionStorage.removeItem('gymos-phone-password-recovery'); setNotice({ kind: 'bad', text: error.message }); }
     else { setRecoveryStep('new-password'); setNotice({ kind: 'good', text: 'Number verified. Choose a new password below.' }); }
@@ -593,7 +593,7 @@ export default function Dashboard() {
       <button type="button" className="text-button" onClick={() => { setRecoveryStep('idle'); setMemberSignupOtp(''); setAuthMode('login'); }}>Back to sign in</button>
     </> : recoveryStep === 'idle' ? <>
       <label>{authMode === 'member-signup' ? 'Mobile number' : 'Mobile number'}
-        <input type="tel" inputMode="tel" autoComplete="tel" required value={email} onChange={e => setEmail(e.target.value)} placeholder="+2010XXXXXXXX" />
+        <input type="tel" inputMode="tel" autoComplete="tel" required value={phone} onChange={e => setPhone(e.target.value)} placeholder="+2010XXXXXXXX" />
       </label>
       <label>Password<input type="password" minLength={authMode === 'member-signup' ? 10 : authMode === 'login' ? 1 : 8} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required value={password} onChange={e => setPassword(e.target.value)} /></label>
       <button className="button primary" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : authMode === 'member-signup' ? 'Send verification code' : 'Create staff account'}</button>
@@ -603,7 +603,7 @@ export default function Dashboard() {
         
       </> : <button type="button" className="text-button" onClick={() => { setAuthMode('login'); setRecoveryStep('idle'); setNotice(null); setPassword(''); }}>Back to sign in</button>}
     </> : recoveryStep === 'phone-otp' ? <>
-      <p className="muted">Enter the verification code sent to {email}.</p>
+      <p className="muted">Enter the verification code sent to {phone}.</p>
       <label>SMS verification code<input inputMode="numeric" autoComplete="one-time-code" required value={recoveryOtp} onChange={e => setRecoveryOtp(e.target.value)} /></label>
       <button type="button" className="button primary" disabled={busy || !recoveryOtp.trim()} onClick={() => void verifyPhoneRecovery()}>{busy ? 'Verifying…' : 'Verify number'}</button>
       <button type="button" className="text-button" onClick={() => { setRecoveryStep('idle'); setRecoveryOtp(''); }}>Back to sign in</button>
