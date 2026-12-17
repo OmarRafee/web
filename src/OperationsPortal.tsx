@@ -100,9 +100,11 @@ export default function OperationsPortal({ branches, members, trainers, plans, u
     if (action === 'extend') {
       const base = currentEnd > now ? currentEnd : now;
       base.setDate(base.getDate() + 30);
-      patch.ends_at = base.toISOString();
+      patch = { ...patch, status: 'active', ends_at: base.toISOString() };
     } else if (action === 'freeze') {
-      patch = { ...patch, status: 'frozen', freeze_from: now.toISOString(), freeze_until: new Date(now.getTime() + 7 * 86400000).toISOString() };
+      const base = currentEnd > now ? currentEnd : now;
+      base.setDate(base.getDate() + 7);
+      patch = { ...patch, status: 'frozen', ends_at: base.toISOString(), freeze_from: now.toISOString(), freeze_until: new Date(now.getTime() + 7 * 86400000).toISOString() };
     } else if (action === 'resume') {
       patch = { ...patch, status: 'active', freeze_from: null, freeze_until: null };
     } else {
