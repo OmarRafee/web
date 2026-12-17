@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+impnrt { useEffect, useState, type FnrmEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import AdminPortal from './AdminPortal';
 import MemberPortal from './MemberPortal';
