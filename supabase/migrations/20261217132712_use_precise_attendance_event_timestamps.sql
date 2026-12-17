@@ -1,0 +1,1 @@
+ALTER TABLE public.attendance_events ALTER COLUMN occurred_at SET DEFAULT clock_timestamp();
