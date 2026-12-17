@@ -492,7 +492,7 @@ export default function Dashboard() {
     setBusy(true);
     setNotice(null);
     try {
-      const memberNumber = form.member_number.trim() || \`GYM-\${Date.now().toString().slice(-7)}\`;
+      const memberNumber = form.member_number.trim() || `GYM-${Date.now().toString().slice(-7)}`;
       const externalMemberId = form.external_member_id.trim() || null;
       let memberId: string;
       if (selectedPlan) {
@@ -511,7 +511,7 @@ export default function Dashboard() {
           phone_normalized: normalizedDigits,
           external_member_id: externalMemberId,
         }).eq('id', memberId);
-        if (contactUpdate.error) throw new Error(\`Member was created but saving the mobile number failed: \${contactUpdate.error.message}\`);
+        if (contactUpdate.error) throw new Error(`Member was created but saving the mobile number failed: ${contactUpdate.error.message}`);
       } else {
         const result = await supabase.from('members').insert({
           organization_id: branches[0].organization_id,
@@ -531,11 +531,11 @@ export default function Dashboard() {
         body: { member_id: memberId, password: form.initial_password },
       });
       if (account.error || account.data?.error) {
-        throw new Error(\`Member record \${memberNumber} was created, but login creation failed: \${account.data?.message || account.data?.error || account.error?.message || 'Unknown error'}. Open Members and use Create login to retry.\`);
+        throw new Error(`Member record ${memberNumber} was created, but login creation failed: ${account.data?.message || account.data?.error || account.error?.message || 'Unknown error'}. Open Members and use Create login to retry.`);
       }
       setNotice({
         kind: 'good',
-        text: \`Member created successfully. Mobile: \${displayEgyptianPhone(memberPhone)} · Password: \${account.data.password || form.initial_password}. \${selectedPlan ? 'Subscription assigned: ' + selectedPlan.name + '.' : 'No subscription assigned yet; add one from the Members page when ready.'}\`,
+        text: `Member created successfully. Mobile: ${displayEgyptianPhone(memberPhone)} · Password: ${account.data.password || form.initial_password}. ${selectedPlan ? 'Subscription assigned: ' + selectedPlan.name + '.' : 'No subscription assigned yet; add one from the Members page when ready.'}`,
       });
       setForm({ first_name: '', last_name: '', phone: '', initial_password: '', member_number: '', external_member_id: '', plan_id: '' });
       setShowForm(false);
