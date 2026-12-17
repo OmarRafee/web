@@ -26,7 +26,7 @@ export default function MemberPortal({session}:{session:Session}){
   if(page!=='My Pass'||!member||!portalDataReady)return;
   setPass('');setPassExpiresAt(null);setPassSecondsLeft(0);
   void generatePass();
- },[page,member?.id,member?.status,portalDataReady,active?.id,attendance[0]?.id]);
+ },[page,member?.id,member?.status,portalDataReady,attendance[0]?.id]);
  useEffect(()=>{if(!passExpiresAt)return;const timer=window.setInterval(()=>setPassSecondsLeft(Math.max(0,Math.ceil((passExpiresAt-Date.now())/1000))),500);return()=>window.clearInterval(timer);},[passExpiresAt]);
  async function load(){
   setPortalDataReady(false);
