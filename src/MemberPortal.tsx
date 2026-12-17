@@ -16,21 +16,20 @@ const date=(v:string)=>new Date(v).toLocaleDateString(undefined,{day:'numeric',m
 const displayEgyptianPhone=(value?:string|null)=>{if(!value)return '—';const d=value.replace(/\D/g,'');return /^201[0125]\d{8}$/.test(d)?'0'+d.slice(2):value;};
 export default function MemberPortal({session}:{session:Session}){
  const [page,setPage]=useState<Page>('Home'),[member,setMember]=useState<Member|null>(null),[gym,setGym]=useState('GymOS'),[currency,setCurrency]=useState('EGP'),[navOpen,setNavOpen]=useState(false),[accountState,setAccountState]=useState<'pending'|'rejected'|null>(null);
- const [occupancy,setOccupancy]=useState<any>(null),[memberships,setMemberships]=useState<any[]>([]),[plans,setPlans]=useState<any[]>([]),[classes,setClasses]=useState<any[]>([]),[bookings,setBookings]=useState<any[]>([]);
+ const [occupancy,setOccupancy]=useState<any>(null),[memberships,setMemberships]=useState<any[]>([]),[plans,setPlans]=useState<any[]>([]),[classes,setClasses]=useState<any[]>([]),[bookings,setBookings]=useState<any[]>([]),[portalDataReady,setPortalDataReady]=useState(false);
  const [workouts,setWorkouts]=useState<any[]>([]),[exercises,setExercises]=useState<any[]>([]),[attendance,setAttendance]=useState<any[]>([]),[inbody,setInbody]=useState<any[]>([]),[goals,setGoals]=useState<any[]>([]),[guests,setGuests]=useState<any[]>([]),[updates,setUpdates]=useState<any[]>([]);
  const [notice,setNotice]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[pass,setPass]=useState(''),[passExpiresAt,setPassExpiresAt]=useState<number|null>(null),[passSecondsLeft,setPassSecondsLeft]=useState(0);
  const [guest,setGuest]=useState({name:'',phone:'',date:new Date().toISOString().slice(0,10)}),[goal,setGoal]=useState({title:'',type:'attendance',current:'0',target:'',unit:'days',date:''}),[feedback,setFeedback]=useState({category:'app',rating:5,message:''}),[workout,setWorkout]=useState({id:'',weight:'',reps:'',sets:'3'}),[freezeDays,setFreezeDays]=useState(7);
  const [newPassword,setNewPassword]=useState(''),[confirmPassword,setConfirmPassword]=useState(''),[passwordBusy,setPasswordBusy]=useState(false);
  useEffect(()=>{void load();},[session.user.id]);
  useEffect(()=>{
-  if(page!=='My Pass'||!member||member.status!=='active')return;
-  let cancelled=false;
+  if(page!=='My Pass'||!member||!portalDataReady)return;
   setPass('');setPassExpiresAt(null);setPassSecondsLeft(0);
-  void (async()=>{setBusy(true);const r=await supabase.functions.invoke('member-qr');if(cancelled)return;setBusy(false);if(r.error){msg(r.error.message,true);return;}const qr=r.data?.qr;if(!qr){msg('The pass service did not return a QR credential.',true);return;}setPass(qr);setPassExpiresAt(Date.now()+30_000);setPassSecondsLeft(30);msg('Your secure entry pass is ready.');})();
-  return()=>{cancelled=true;};
- },[page,member?.id,member?.status]);
+  void generatePass();
+ },[page,member?.id,member?.status,portalDataReady,active?.id,attendance[0]?.id]);
  useEffect(()=>{if(!passExpiresAt)return;const timer=window.setInterval(()=>setPassSecondsLeft(Math.max(0,Math.ceil((passExpiresAt-Date.now())/1000))),500);return()=>window.clearInterval(timer);},[passExpiresAt]);
  async function load(){
+  setPortalDataReady(false);
   setError('');
   setAccountState(null);
   let linkedMemberId: string | null = null;
@@ -74,14 +73,30 @@ export default function MemberPortal({session}:{session:Session}){
    supabase.from('gym_announcements').select('id,title,body,starts_at,ends_at').eq('organization_id',m.organization_id).lte('starts_at',new Date().toISOString()).order('starts_at',{ascending:false}).limit(30)
   ]);
   if(org.data){setGym(String((org.data.settings as any)?.app_name||org.data.name||'GymOS'));setCurrency(org.data.currency||'EGP');}
-  setMemberships(ms.data||[]);setPlans(pl.data||[]);setClasses(cs.data||[]);setBookings(bs.data||[]);setExercises(ex.data||[]);setWorkouts(wl.data||[]);setAttendance(at.data||[]);setInbody(ib.data||[]);setGuests(gs.data||[]);setGoals(gl.data||[]);setUpdates((an.data||[]).filter((x:any)=>!x.ends_at||new Date(x.ends_at)>new Date()));
+  setMemberships(ms.data||[]);setPlans(pl.data||[]);setClasses(cs.data||[]);setBookings(bs.data||[]);setExercises(ex.data||[]);setWorkouts(wl.data||[]);setAttendance(at.data||[]);setInbody(ib.data||[]);setGuests(gs.data||[]);setGoals(gl.data||[]);setUpdates((an.data||[]).filter((x:any)=>!x.ends_at||new Date(x.ends_at)>new Date()));setPortalDataReady(true);
   if(m.home_branch_id){const {data}=await supabase.rpc('get_branch_occupancy',{p_branch_id:m.home_branch_id});setOccupancy((data||[])[0]||null);}
   if(ex.data?.length)setWorkout(v=>({...v,id:v.id||ex.data[0].id}));
  }
- const active=memberships.find(x=>x.status==='active'&&new Date(x.ends_at)>=new Date());
+ const active=memberships.find(x=>x.status==='active'&&new Date(x.starts_at)<=new Date()&&new Date(x.ends_at)>=new Date());
  const attendanceDays=new Set(attendance.filter(x=>x.event_type==='check_in').map(x=>new Date(x.occurred_at).toDateString()));
  const pct=occupancy?.capacity?Math.min(100,Math.round(occupancy.inside_count/occupancy.capacity*100)):null;
  function msg(s:string,e=false){setNotice(e?'':s);setError(e?s:'');}
+ async function generatePass(){
+  if(!member)return;
+  const currentlyInside=attendance[0]?.event_type==='check_in';
+  if(member.status!=='active'&&!currentlyInside){msg('Your gym member record is inactive. Contact the gym reception for help.',true);return;}
+  if(!active&&!currentlyInside){msg('An active subscription is required to generate an entry pass. Ask the gym reception to add or renew your plan.',true);return;}
+  setBusy(true);setPass('');
+  try{
+   const r=await supabase.functions.invoke('member-qr');
+   if(r.error){msg(r.error.message,true);return;}
+   const qr=r.data?.qr;
+   if(!qr){msg(r.data?.error||'The pass service did not return a QR credential.',true);return;}
+   setPass(qr);setPassExpiresAt(Date.now()+30_000);setPassSecondsLeft(30);msg('Your secure one-time pass is ready.');
+  }catch(error){
+   msg(error instanceof Error?error.message:'Could not generate your pass. Please try again.',true);
+  }finally{setBusy(false);}
+ }
  async function run(fn:()=>any,success:string){
   setBusy(true);msg('');
   try{
@@ -144,7 +159,7 @@ export default function MemberPortal({session}:{session:Session}){
  {page==='Classes'&&<div className="member-grid"><div>{card('Your bookings',bookings.map(b=><div className="member-list-row" key={b.id}><b>{b.classes?.title||'Class'}</b><p style={muted}>{b.classes?.starts_at?date(b.classes.starts_at):'Schedule unavailable'}</p>{action('Cancel booking',()=>void run(()=>supabase.rpc('cancel_class_booking',{p_booking_id:b.id}),'Booking cancelled.'),true)}</div>))}</div><div>{card('Upcoming sessions',classes.map(c=><div className="member-list-row" key={c.id}><b>{c.title}</b><p style={muted}>{date(c.starts_at)} · {c.class_types?.name||'Session'}</p><p style={muted}>Coach: {c.trainers?.display_name||'Gym team'} · {c.branches?.name||gym}</p>{action('Book a spot',()=>void run(()=>supabase.rpc('book_class',{p_class_id:c.id}),'Class booked.'))}</div>))}</div></div>}
  {page==='Progress'&&<div className="member-grid"><div>{card('Log a workout',<>{<label style={small}>EXERCISE<select style={field} value={workout.id} onChange={e=>setWorkout(v=>({...v,id:e.target.value}))}>{exercises.map(x=><option key={x.id} value={x.id}>{x.name} · {x.muscle_group}</option>)}</select></label>}{input('Weight (kg)',workout.weight,v=>setWorkout(x=>({...x,weight:v})),'40','number')}{input('Reps',workout.reps,v=>setWorkout(x=>({...x,reps:v})),'10','number')}{input('Sets',workout.sets,v=>setWorkout(x=>({...x,sets:v})),'3','number')}{action('Save workout',()=>void run(()=>supabase.from('workout_logs').insert({organization_id:member.organization_id,member_id:member.id,exercise_id:workout.id,weight_kg:Number(workout.weight),reps:Number(workout.reps),sets:Number(workout.sets)}),'Workout saved.'))}</>)}{card('Workout history',workouts.map(w=><div className="member-list-row" key={w.id}><b>{w.workout_exercises?.name||'Exercise'}</b><p style={muted}>{date(w.performed_at)} · {w.weight_kg} kg × {w.reps} reps × {w.sets} sets</p></div>))}</div><div>{card('Attendance history',<><div className="member-stats compact"><div><strong>{attendanceDays.size}</strong><small>VISIT DAYS</small></div><div><strong>{attendance.filter(x=>x.event_type==='check_in').length}</strong><small>CHECK-INS</small></div></div>{attendance.slice(0,40).map(x=><div className="member-list-row" key={x.id}><b>{x.event_type.replace('_',' ')}</b><p style={muted}>{new Date(x.occurred_at).toLocaleString()}</p></div>)}</>)}</div></div>}
  {page==='InBody'&&card('Your shared InBody scans',inbody.map(r=><div className="member-list-row" key={r.id}><b>{date(r.measured_at)} {r.inbody_score?'· '+r.inbody_score+' pts':''}</b><div className="member-metrics">{[['Weight',r.weight_kg,'kg'],['BMI',r.bmi,''],['Body fat',r.body_fat_percent,'%'],['Fat mass',r.body_fat_mass_kg,'kg'],['Skeletal muscle',r.skeletal_muscle_mass_kg,'kg'],['Body water',r.total_body_water_l,'L'],['Visceral fat',r.visceral_fat_level,''],['BMR',r.basal_metabolic_rate_kcal,'kcal']].filter(x=>x[1]!=null).map(x=><div key={String(x[0])}><small>{x[0]}</small><b>{x[1]} {x[2]}</b></div>)}</div>{r.report_notes&&<p style={muted}>{r.report_notes}</p>}</div>))}
- {page==='My Pass'&&card('Your secure gym entry pass',<><p style={muted}>Your pass is generated automatically when you open this screen. It is single-use and expires after 30 seconds.</p><div className="member-pass">{pass?<QRCodeSVG value={pass} size={220} level="M"/>:busy?'Preparing your secure pass…':'Your pass is unavailable.'}</div><p style={{...muted,fontWeight:800,color:passSecondsLeft>0?'#315d37':'#a13c2d'}}>{passSecondsLeft>0?`Expires in ${passSecondsLeft} seconds`:pass?'This pass has expired. Generate a new one before entering.':'A pass will be generated when this screen opens.'}</p>{action('Generate a new pass',async()=>{setBusy(true);const r=await supabase.functions.invoke('member-qr');setBusy(false);if(r.error)msg(r.error.message,true);else{setPass(r.data?.qr||'');setPassExpiresAt(Date.now()+30_000);setPassSecondsLeft(30);msg('A new secure pass is ready.');}})}</>)}
+ {page==='My Pass'&&card('Your secure gym entry pass',<><p style={muted}>Your pass is generated automatically when you open this screen. It is single-use and expires after 30 seconds.</p><div className="member-pass">{pass?<QRCodeSVG value={pass} size={220} level="M"/>:busy?'Preparing your secure pass…':'Your pass is unavailable.'}</div><p style={{...muted,fontWeight:800,color:passSecondsLeft>0?'#315d37':'#a13c2d'}}>{passSecondsLeft>0?`Expires in ${passSecondsLeft} seconds`:pass?'This pass has expired. Generate a new one before entering.':'A pass will be generated when this screen opens.'}</p>{action('Generate a new pass',()=>void generatePass())}</>)}
  {page==='Goals'&&<div className="member-grid"><div>{card('Create a goal',<>{input('Goal name',goal.title,v=>setGoal(x=>({...x,title:v})),'Visit gym 12 times')}<label style={small}>GOAL TYPE<select style={field} value={goal.type} onChange={e=>setGoal(x=>({...x,type:e.target.value}))}><option value="attendance">Gym days</option><option value="weight">Weight</option><option value="strength">Strength</option><option value="custom">Custom</option></select></label>{input('Current progress',goal.current,v=>setGoal(x=>({...x,current:v})),'0','number')}{input('Target',goal.target,v=>setGoal(x=>({...x,target:v})),'12','number')}{input('Unit',goal.unit,v=>setGoal(x=>({...x,unit:v})),'days')}{input('Target date',goal.date,v=>setGoal(x=>({...x,date:v})),'','date')}{action('Save goal',()=>void run(()=>supabase.from('member_goals').insert({organization_id:member.organization_id,member_id:member.id,title:goal.title,goal_type:goal.type,current_value:Number(goal.current),target_value:goal.target?Number(goal.target):null,unit:goal.unit,target_date:goal.date||null}),'Goal saved.'))}</>)} </div><div>{card('Your goals',goals.map(g=><div className="member-list-row" key={g.id}><b>{g.title} · {g.status}</b><p style={muted}>{g.current_value||0} / {g.target_value||'—'} {g.unit}</p><div className="member-progress"><span style={{width:(g.target_value?Math.min(100,Number(g.current_value||0)/Number(g.target_value)*100):0)+'%'}}/></div><button style={secondary} onClick={()=>void run(()=>supabase.from('member_goals').update({status:g.status==='completed'?'active':'completed',updated_at:new Date().toISOString()}).eq('id',g.id),'Goal updated.')}>{g.status==='completed'?'Reopen':'Mark complete'}</button></div>))}</div></div>}
  {page==='Guests'&&<div className="member-grid"><div>{card('Invite a guest',<><p style={muted}>{active?.membership_plans?.guest_passes_per_period ?? 0} guest passes per subscription · {guests.filter(g=>g.membership_id===active?.id&&g.status!=='cancelled').length} used on this subscription.</p>{input('Guest name',guest.name,v=>setGuest(x=>({...x,name:v})),'Friend name')}{input('Mobile number',guest.phone,v=>setGuest(x=>({...x,phone:v})),'010XXXXXXXX','tel')}{input('Visit date',guest.date,v=>setGuest(x=>({...x,date:v})),'','date')}{action('Register guest',()=>void run(()=>supabase.rpc('register_member_invitation',{p_guest_name:guest.name,p_guest_email:null,p_guest_phone:guest.phone||null,p_visit_on:guest.date}),'Guest registered.'))}</>)}</div><div>{card('Guest history',guests.map(g=><div className="member-list-row" key={g.id}><b>{g.guest_name}</b><p style={muted}>{date(g.visit_on)} · {g.status}</p></div>))}</div></div>}
  {page==='Updates'&&card('Gym announcements',updates.map(x=><div className="member-list-row" key={x.id}><b>{x.title}</b><p>{x.body}</p><small style={muted}>{date(x.starts_at)}</small></div>))}
