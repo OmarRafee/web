@@ -40,6 +40,12 @@ export default function Dashboard() {
   const [passMode, setPassMode] = useState<'qr' | 'nfc' | 'both'>('qr');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [recoveryStep, setRecoveryStep] = useState<'idle' | 'phone-otp' | 'new-password'>('idle');
+  const [recoveryOtp, setRecoveryOtp] = useState('');
+  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [resetTarget, setResetTarget] = useState<Member | null>(null);
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [form, setForm] = useState({ first_name: '', last_name: '', email: '', phone: '', member_number: '', external_member_id: '', plan_id: '' });
   const [inbodyMode, setInbodyMode] = useState<'manual' | 'import' | 'integration'>('manual');
   const [inbodyImportSummary, setInbodyImportSummary] = useState('');
@@ -248,12 +254,56 @@ export default function Dashboard() {
     event.preventDefault();
     if (!supabase) return;
     setBusy(true);
+    const identifier = email.trim();
     const result = authMode === 'login'
-      ? await supabase.auth.signInWithPassword({ email, password })
-      : await supabase.auth.signUp({ email, password });
+      ? (identifier.includes('@')
+          ? await supabase.auth.signInWithPassword({ email: identifier.toLowerCase(), password })
+          : await supabase.auth.signInWithPassword({ phone: identifier, password }))
+      : await supabase.auth.signUp({ email: identifier.toLowerCase(), password });
     if (result.error) setNotice({ kind: 'bad', text: result.error.message });
     else if (authMode === 'signup' && !result.data.session) setNotice({ kind: 'good', text: 'Check your email to confirm your account. An organization owner must then assign your staff role.' });
+    else setNotice(null);
     setBusy(false);
+  }
+
+  async function startPasswordRecovery() {
+    if (!supabase || !email.trim()) { setNotice({ kind: 'bad', text: 'Enter the email address or mobile number used for this account.' }); return; }
+    setBusy(true);
+    const identifier = email.trim();
+    if (identifier.includes('@')) {
+      const { error } = await supabase.auth.resetPasswordForEmail(identifier.toLowerCase(), { redirectTo: window.location.origin });
+      setBusy(false);
+      setNotice(error ? { kind: 'bad', text: error.message } : { kind: 'good', text: 'If an account exists for this email, a secure password-reset link has been sent. Open it on this website to choose a new password.' });
+      return;
+    }
+    if (!/^\\+[1-9]\\d{7,14}$/.test(identifier)) {
+      setBusy(false); setNotice({ kind: 'bad', text: 'Enter the mobile number in international format, for example +2010XXXXXXXX.' }); return;
+    }
+    const { error } = await supabase.auth.signInWithOtp({ phone: identifier, options: { shouldCreateUser: false } });
+    setBusy(false);
+    if (error) setNotice({ kind: 'bad', text: error.message });
+    else { setRecoveryStep('phone-otp'); setNotice({ kind: 'good', text: 'A verification code was sent to this mobile number.' }); }
+  }
+
+  async function verifyPhoneRecovery() {
+    if (!supabase || !recoveryOtp.trim()) return;
+    setBusy(true);
+    const { error } = await supabase.auth.verifyOtp({ phone: email.trim(), token: recoveryOtp.trim(), type: 'sms' });
+    setBusy(false);
+    if (error) setNotice({ kind: 'bad', text: error.message });
+    else { setRecoveryStep('new-password'); setNotice({ kind: 'good', text: 'Number verified. Choose a new password below.' }); }
+  }
+
+  async function savePhoneRecoveryPassword() {
+    if (!supabase || recoveryPassword.length < 10) { setNotice({ kind: 'bad', text: 'Use at least 10 characters for the new password.' }); return; }
+    setBusy(true);
+    const { error } = await supabase.auth.updateUser({ password: recoveryPassword });
+    if (error) { setBusy(false); setNotice({ kind: 'bad', text: error.message }); return; }
+    const completed = await supabase.functions.invoke('complete-member-password-change');
+    if (completed.error || completed.data?.error) { setBusy(false); setNotice({ kind: 'bad', text: completed.data?.error || completed.error?.message || 'Could not finish password recovery.' }); return; }
+    await supabase.auth.signOut();
+    setBusy(false); setRecoveryStep('idle'); setRecoveryOtp(''); setRecoveryPassword(''); setPassword('');
+    setNotice({ kind: 'good', text: 'Password updated. Sign in using your mobile number and new password.' });
   }
 
   async function addMember(event: FormEvent) {
@@ -404,28 +454,20 @@ export default function Dashboard() {
     setNotice({ kind: 'good', text: `${member.first_name} ${member.last_name}: access status is now ${data.status}. Existing app links were revoked when access was disabled. After restoring access, the member can verify the same email or phone again to reconnect automatically.` });
     await refresh();
   }
-  async function resetMemberPassword(member: Member) {
-    if (!supabase || !member.email) {
-      setNotice({ kind: 'bad', text: 'This member has no email address. Password reset is email-based; phone-only members should continue signing in with their verification code.' });
-      return;
-    }
-    if (!window.confirm(`Send a secure password-reset email to ${member.email} for ${member.first_name} ${member.last_name}?`)) return;
+  async function resetMemberPassword(member: Member, nextPassword: string) {
+    if (!supabase || nextPassword.length < 10) { setNotice({ kind: 'bad', text: 'Temporary password must contain at least 10 characters.' }); return; }
     setBusy(true);
     const { data, error } = await supabase.functions.invoke('admin-reset-member-password', {
-      body: { member_id: member.id },
+      body: { member_id: member.id, temporary_password: nextPassword },
     });
     setBusy(false);
     if (error || data?.error) {
-      const code = data?.error;
-      const message = code === 'MEMBER_ACCOUNT_NOT_LINKED'
-        ? 'This member has not linked a GymOS account yet.'
-        : code === 'MEMBER_ACCOUNT_HAS_NO_EMAIL'
-          ? 'The linked account has no email address. Phone-only accounts use OTP sign-in.'
-          : data?.message || error?.message || 'Could not send the password reset email.';
+      const message = data?.message || error?.message || data?.error || 'Could not reset this member password.';
       setNotice({ kind: 'bad', text: message });
       return;
     }
-    setNotice({ kind: 'good', text: `Password reset instructions were sent to the email on ${member.first_name} ${member.last_name}’s GymOS account. The member chooses their own new password through the secure link.` });
+    setResetTarget(null); setTemporaryPassword('');
+    setNotice({ kind: 'good', text: `Temporary password set for ${member.first_name} ${member.last_name}. They will be required to choose a new password immediately after their next sign-in.` });
   }
 
   async function saveCoach(event: FormEvent) {
@@ -486,10 +528,22 @@ export default function Dashboard() {
     <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p><h1>{authMode === 'login' ? 'Welcome back' : 'Create your login'}</h1>
     <p className="muted">Staff accounts need an owner-assigned role before they can access gym records.</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
-    <label>Email<input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} /></label>
-    <label>Password<input type="password" minLength={8} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required value={password} onChange={e => setPassword(e.target.value)} /></label>
-    <button className="button primary" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create account'}</button>
-    <button type="button" className="text-button" onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setNotice(null); }}>{authMode === 'login' ? 'Create a staff login' : 'Back to sign in'}</button>
+    {recoveryStep === 'idle' ? <>
+      <label>{authMode === 'login' ? 'Email or mobile number' : 'Email'}<input type={authMode === 'login' ? 'text' : 'email'} autoComplete={authMode === 'login' ? 'username' : 'email'} required value={email} onChange={e => setEmail(e.target.value)} placeholder={authMode === 'login' ? 'name@email.com or +2010…' : 'name@email.com'} /></label>
+      <label>Password<input type="password" minLength={authMode === 'login' ? 1 : 8} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required value={password} onChange={e => setPassword(e.target.value)} /></label>
+      <button className="button primary" disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create account'}</button>
+      {authMode === 'login' && <button type="button" className="text-button" disabled={busy} onClick={() => void startPasswordRecovery()}>Forgot password?</button>}
+      <button type="button" className="text-button" onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setRecoveryStep('idle'); setNotice(null); }}>{authMode === 'login' ? 'Create a staff login' : 'Back to sign in'}</button>
+    </> : recoveryStep === 'phone-otp' ? <>
+      <p className="muted">Enter the verification code sent to {email}.</p>
+      <label>SMS verification code<input inputMode="numeric" autoComplete="one-time-code" required value={recoveryOtp} onChange={e => setRecoveryOtp(e.target.value)} /></label>
+      <button type="button" className="button primary" disabled={busy || !recoveryOtp.trim()} onClick={() => void verifyPhoneRecovery()}>{busy ? 'Verifying…' : 'Verify number'}</button>
+      <button type="button" className="text-button" onClick={() => { setRecoveryStep('idle'); setRecoveryOtp(''); }}>Back to sign in</button>
+    </> : <>
+      <label>New password<input type="password" minLength={10} autoComplete="new-password" required value={recoveryPassword} onChange={e => setRecoveryPassword(e.target.value)} /></label>
+      <button type="button" className="button primary" disabled={busy || recoveryPassword.length < 10} onClick={() => void savePhoneRecoveryPassword()}>{busy ? 'Updating…' : 'Save new password'}</button>
+      <button type="button" className="text-button" onClick={() => { setRecoveryStep('idle'); setRecoveryOtp(''); setRecoveryPassword(''); }}>Back to sign in</button>
+    </>}
   </form></main>;
 
   if (adminAccess === 'checking') return <main className="center"><section className="auth-card"><h1>Checking admin access</h1><p className="muted">GymOS verifies your owner role before loading private gym records.</p></section></main>;
@@ -497,17 +551,18 @@ export default function Dashboard() {
 
   const visibleMembers = members.filter(m => `${m.first_name} ${m.last_name} ${m.member_number} ${m.email ?? ''} ${m.phone ?? ''} ${m.external_member_id ?? ''}`.toLowerCase().includes(search.toLowerCase()));
   const activeCount = stats.activeMemberships;
-  const nav = (id: typeof activePage, label: string, icon: string) => <a className={`nav-item ${activePage === id ? 'selected' : ''}`} href={`#${id}`} onClick={(event) => { event.preventDefault(); setActivePage(id); }}><span>{icon}</span><span>{label}</span>{id === 'members' && <b>{members.length}</b>}</a>;
+  const nav = (id: typeof activePage, label: string, icon: string) => <a className={`nav-item ${activePage === id ? 'selected' : ''}`} href={`#${id}`} onClick={(event) => { event.preventDefault(); setActivePage(id); setMobileNavOpen(false); }}><span>{icon}</span><span>{label}</span>{id === 'members' && <b>{members.length}</b>}</a>;
   const liveOccupancy = stats.inside === null ? 'No feed' : stats.capacity
     ? `${Math.max(0, Math.min(100, Math.round((stats.inside / stats.capacity) * 100)))}%`
     : 'No capacity data';
   return <main className="layout">
-    <aside className="sidebar"><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('coaches','Coaches','♟')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}{nav('settings','Check-in options','⚙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
-    <section className="main"><header className="topbar"><span>Workspace <b>/</b> Overview</span><span className="profile">{session.user.email}</span></header><div className="content"><div className="heading"><div><p className="eyebrow">YOUR GYM, AT A GLANCE</p><h1>Good day 👋</h1><p className="muted">A clear view of your members and daily operations.</p></div><button className="button primary" onClick={() => { setNotice(null); setShowForm(!showForm); }}>＋ Add member</button></div>
+    {mobileNavOpen && <button type="button" aria-label="Close navigation" className="mobile-nav-scrim" onClick={() => setMobileNavOpen(false)} />}<aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('coaches','Coaches','♟')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}{nav('settings','Check-in options','⚙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
+    <section className="main"><header className="topbar"><button type="button" className="mobile-menu-button" aria-label="Open navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}>{mobileNavOpen ? '×' : '☰'}</button><span>Workspace <b>/</b> Overview</span><span className="profile">{session.user.email || session.user.phone}</span></header><div className="content"><div className="heading"><div><p className="eyebrow">YOUR GYM, AT A GLANCE</p><h1>Good day 👋</h1><p className="muted">A clear view of your members and daily operations.</p></div><button className="button primary" onClick={() => { setNotice(null); setShowForm(!showForm); }}>＋ Add member</button></div>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     {showForm && <section className="panel member-form"><div className="panel-heading"><div><h2>Add a member</h2><p>Create the GymOS record and attach a membership. Members link automatically after verifying the email or phone saved here.</p></div><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Close</button></div><form onSubmit={addMember} className="form-grid"><label>First name<input required maxLength={80} value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} /></label><label>Last name<input required maxLength={80} value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} /></label><label>Email (optional)<input type="email" autoComplete="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></label><label>Phone (international format, e.g. +2010…)<input type="tel" autoComplete="tel" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+2010XXXXXXXX" /></label><label>GymOS member number (optional)<input maxLength={64} value={form.member_number} onChange={e => setForm({ ...form, member_number: e.target.value })} placeholder="Auto-generated if empty" /></label><label>External system member ID (optional)<input maxLength={120} value={form.external_member_id} onChange={e => setForm({ ...form, external_member_id: e.target.value })} placeholder="ID from your existing gym software" /></label><label>Membership plan<select required value={form.plan_id} onChange={e => setForm({ ...form, plan_id: e.target.value })}><option value="">Use first active plan</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency}</option>)}</select></label><button className="button primary" disabled={busy || !branches.length || !plans.length}>{busy ? 'Creating member…' : 'Create member'}</button></form></section>}
+    {resetTarget && <div className="modal-backdrop"><section className="panel reset-modal"><div className="panel-heading"><div><h2>Reset member password</h2><p>{resetTarget.first_name} {resetTarget.last_name} · {resetTarget.member_number}</p></div><button type="button" className="button secondary" onClick={() => setResetTarget(null)}>Close</button></div><p className="muted">Set a temporary password. The member must replace it before they can enter the website.</p><form onSubmit={event => { event.preventDefault(); void resetMemberPassword(resetTarget, temporaryPassword); }} className="form-grid"><label style={{ gridColumn: '1 / -1' }}>Temporary password<input type="text" autoComplete="off" minLength={10} maxLength={72} required value={temporaryPassword} onChange={e => setTemporaryPassword(e.target.value)} placeholder="At least 10 characters" /></label><button className="button primary" disabled={busy || temporaryPassword.length < 10}>{busy ? 'Resetting…' : 'Set temporary password'}</button></form></section></div>}
     {activePage === 'overview' && <><div className="stats"><article className="panel stat"><span>Members</span><strong>{members.length}</strong><small>Database records visible to your role</small></article><article className="panel stat"><span>Active memberships</span><strong>{activeCount}</strong><small>Active on today’s date</small></article><article className="panel stat"><span>Total visits</span><strong>{stats.totalVisits}</strong><small>All recorded member check-ins</small></article><article className="panel stat"><span>Check-ins today</span><strong>{stats.todayCheckins}</strong><small>Attendance events recorded today</small></article><article className="panel stat"><span>Latest occupancy</span><strong>{liveOccupancy}</strong><small>{stats.occupancyUpdated ? `Feed updated ${new Date(stats.occupancyUpdated).toLocaleTimeString()}` : 'Awaiting the first occupancy snapshot'}</small></article></div><div className="overview-grid"><section className="panel table-panel"><div className="panel-heading"><div><h2>Recent attendance</h2><p>Latest records read from the database.</p></div><button className="button secondary" onClick={() => setActivePage('attendance')}>View all</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>BRANCH</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.slice(0,5).map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id.slice(0,8)}</td><td>{v.branches?.name ?? v.branch_id.slice(0,8)}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>Upcoming classes</h2><p>Scheduled in your permitted organization.</p></div><button className="button secondary" onClick={() => setActivePage('classes')}>View all</button></div>{classes.slice(0,4).map(c=><div className="mini-row" key={c.id}><span><strong>{c.title}</strong><small>{new Date(c.starts_at).toLocaleString()}</small></span><b>{c.capacity} spots</b></div>)}{!classes.length&&<p className="empty">No upcoming classes.</p>}</section></div></>}
-    {activePage === 'members' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, email, phone or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>EMAIL / PHONE</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{m.email || '—'}<br />{m.phone || '—'}</td><td><span className="muted">Automatic OTP linking</span>{m.email ? <button className="text-button" disabled={busy} onClick={() => void resetMemberPassword(m)}>Send password reset</button> : <small className="muted">OTP sign-in (no email)</small>}<button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section>}
+    {activePage === 'members' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, email, phone or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>EMAIL / PHONE</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{m.email || '—'}<br />{m.phone || '—'}</td><td><span className="muted">Automatic account linking</span><button className="text-button" disabled={busy} onClick={() => { setResetTarget(m); setTemporaryPassword(''); }}>Set temporary password</button><button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section>}
     {activePage === 'attendance' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Attendance</h2><p>Database feed. QR scans are one-time and validated server-side.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER ID</th><th>BRANCH ID</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id}</td><td>{v.branches?.name ?? v.branch_id}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section>}
     {activePage === 'invitations' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Guest invitations</h2><p>Upcoming guests registered by members, subject to each gym’s invitation setting.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>GUEST</th><th>CONTACT</th><th>MEMBER HOST</th><th>VISIT DATE</th><th>STATUS</th></tr></thead><tbody>{invitations.map(invite=><tr key={invite.id}><td>{invite.guest_name}</td><td>{invite.guest_email ?? invite.guest_phone ?? '—'}</td><td>{invite.members ? `${invite.members.first_name} ${invite.members.last_name} · ${invite.members.member_number}` : 'Member'}</td><td>{new Date(`${invite.visit_on}T12:00:00`).toLocaleDateString()}</td><td>{invite.status}</td></tr>)}{!invitations.length&&<tr><td colSpan={5} className="empty">No upcoming guest invitations.</td></tr>}</tbody></table></div></section>}
     {activePage === 'feedback' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Member feedback</h2><p>Ratings and comments submitted in the member app.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>TOPIC</th><th>RATING</th><th>COMMENT</th><th>RECEIVED</th><th>STATUS</th></tr></thead><tbody>{feedbackRows.map(row=><tr key={row.id}><td>{row.members ? `${row.members.first_name} ${row.members.last_name} · ${row.members.member_number}` : 'Member'}</td><td>{row.category}</td><td>{'★'.repeat(row.rating)}</td><td>{row.message}</td><td>{new Date(row.created_at).toLocaleString()}</td><td><select aria-label="Feedback status" value={row.status} onChange={e => void updateFeedbackStatus(row,e.target.value)}><option value="new">New</option><option value="reviewed">Reviewed</option><option value="closed">Closed</option></select></td></tr>)}{!feedbackRows.length&&<tr><td colSpan={6} className="empty">No member feedback received yet.</td></tr>}</tbody></table></div></section>}
