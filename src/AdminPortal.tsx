@@ -34,7 +34,7 @@ export default function Dashboard() {
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState('');
-  const [authMode, setAuthMode] = useState<'login' | 'signup' | 'member-signup'>('login');
+  const [authMode] = useState<'login'>('login');
   const [adminAccess, setAdminAccess] = useState<'checking' | 'owner' | 'denied'>('checking');
   const [newAdminPhone, setNewAdminPhone] = useState('');
   const [newPlan, setNewPlan] = useState({ name: '', description: '', duration_days: 30, price: 0, guest_passes_per_period: 0, freeze_days_per_period: 0 });
@@ -43,11 +43,7 @@ export default function Dashboard() {
   const [passMode, setPassMode] = useState<'qr' | 'nfc' | 'both'>('qr');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
-  const [recoveryStep, setRecoveryStep] = useState<'idle' | 'phone-otp' | 'new-password' | 'member-signup-otp'>('idle');
-  const [memberSignupPhone, setMemberSignupPhone] = useState('');
-  const [memberSignupOtp, setMemberSignupOtp] = useState('');
-  const [recoveryOtp, setRecoveryOtp] = useState('');
-  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [recoveryStep] = useState<'idle'>('idle');
   const [resetTarget, setResetTarget] = useState<Member | null>(null);
   const [temporaryPassword, setTemporaryPassword] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -290,6 +286,11 @@ export default function Dashboard() {
     return compact.replace(/[^\d+]/g, '');
   }
 
+  function memberLoginEmail(normalizedPhone: string) {
+    const digits = normalizedPhone.replace(/\\D/g, '');
+    return `phone-${digits}@members.gymos.invalid`;
+  }
+
   async function signIn(event: FormEvent) {
     event.preventDefault();
     if (!supabase || busy) return;
@@ -297,103 +298,32 @@ export default function Dashboard() {
     setNotice(null);
     try {
       const normalizedPhone = normalizeEgyptianPhone(phone);
-      if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
+      if (!/^\\+[1-9]\\d{7,14}$/.test(normalizedPhone)) {
         setNotice({ kind: 'bad', text: 'Enter a valid Egyptian mobile number (010XXXXXXXX) or international number (+2010XXXXXXXX).' });
         return;
       }
-      if (authMode === 'member-signup') {
-        if (password.length < 10) {
-          setNotice({ kind: 'bad', text: 'Use a password with at least 10 characters.' });
+      // New website member accounts use Supabase Email/Password internally.
+      // Existing staff/legacy accounts remain compatible through phone/password fallback.
+      const emailLogin = await supabase.auth.signInWithPassword({
+        email: memberLoginEmail(normalizedPhone),
+        password,
+      });
+      if (emailLogin.error) {
+        const legacyLogin = await supabase.auth.signInWithPassword({ phone: normalizedPhone, password });
+        if (legacyLogin.error) {
+          setNotice({ kind: 'bad', text: 'Incorrect mobile number or password. If your account is new, ask gym reception to create and activate it.' });
           return;
         }
-        const result = await supabase.auth.signUp({ phone: normalizedPhone, password });
-        if (result.error) {
-          setNotice({ kind: 'bad', text: result.error.message });
-          return;
-        }
-        if (!result.data.session || !result.data.user) {
-          setNotice({ kind: 'bad', text: 'Phone confirmation is still enabled in Supabase. Disable phone confirmation in Authentication → Sign In / Providers → Phone, then try registering again.' });
-          return;
-        }
-        const { error: requestError } = await supabase.from('member_account_requests').insert({
-          organization_id: '10000000-0000-4000-8000-000000000001',
-          user_id: result.data.user.id,
-          phone_normalized: normalizedPhone.replace(/[^0-9]/g, ''),
-          status: 'pending',
-        });
-        if (requestError) {
-          await supabase.auth.signOut({ scope: 'local' });
-          setNotice({ kind: 'bad', text: requestError.message });
-          return;
-        }
-        window.location.reload();
-        return;
       }
-      const result = authMode === 'login'
-        ? await supabase.auth.signInWithPassword({ phone: normalizedPhone, password })
-        : await supabase.auth.signUp({ phone: normalizedPhone, password });
-      if (result.error) setNotice({ kind: 'bad', text: result.error.message });
-      else if (authMode === 'signup') {
-        setMemberSignupPhone(normalizedPhone);
-        setMemberSignupOtp('');
-        setRecoveryStep('member-signup-otp');
-        setNotice({ kind: 'good', text: 'A verification code was sent to your mobile number. Verify it to finish creating your account.' });
-      } else setNotice(null);
     } catch (error) {
       setNotice({ kind: 'bad', text: error instanceof Error ? error.message : 'Login failed. Please try again.' });
     } finally {
       setBusy(false);
     }
   }
-  async function verifyMemberSignupOtp() {
-    if (!supabase || !memberSignupPhone || !memberSignupOtp.trim()) return;
-    setBusy(true);
-    const { error } = await supabase.auth.verifyOtp({ phone: memberSignupPhone, token: memberSignupOtp.trim(), type: 'sms' });
-    setBusy(false);
-    if (error) {
-      setNotice({ kind: 'bad', text: error.message });
-      return;
-    }
-    setAuthMode('login');
-    setRecoveryStep('idle');
-    setPassword('');
-    setNotice({ kind: 'good', text: 'Mobile number verified. Your GymOS account is ready.' });
-  }
 
   async function startPasswordRecovery() {
-    if (!supabase || !phone.trim()) { setNotice({ kind: 'bad', text: 'Enter the mobile number used for this account.' }); return; }
-    setBusy(true);
-    const rawIdentifier = phone.trim();
-    const identifier = rawIdentifier.replace(/[^\d+]/g, '');
-    if (!/^\+[1-9]\d{7,14}$/.test(identifier)) {
-      setBusy(false); setNotice({ kind: 'bad', text: 'Enter the mobile number in international format, for example +2010XXXXXXXX.' }); return;
-    }
-    const { error } = await supabase.auth.signInWithOtp({ phone: identifier, options: { shouldCreateUser: false } });
-    setBusy(false);
-    if (error) setNotice({ kind: 'bad', text: error.message });
-    else { setRecoveryStep('phone-otp'); setNotice({ kind: 'good', text: 'A verification code was sent to this mobile number.' }); }
-  }
-
-  async function verifyPhoneRecovery() {
-    if (!supabase || !recoveryOtp.trim()) return;
-    setBusy(true);
-    window.sessionStorage.setItem('gymos-phone-password-recovery', '1');
-    const { error } = await supabase.auth.verifyOtp({ phone: phone.trim().replace(/[^\d+]/g, ''), token: recoveryOtp.trim(), type: 'sms' });
-    setBusy(false);
-    if (error) { window.sessionStorage.removeItem('gymos-phone-password-recovery'); setNotice({ kind: 'bad', text: error.message }); }
-    else { setRecoveryStep('new-password'); setNotice({ kind: 'good', text: 'Number verified. Choose a new password below.' }); }
-  }
-
-  async function savePhoneRecoveryPassword() {
-    if (!supabase || recoveryPassword.length < 10) { setNotice({ kind: 'bad', text: 'Use at least 10 characters for the new password.' }); return; }
-    setBusy(true);
-    const { error } = await supabase.auth.updateUser({ password: recoveryPassword });
-    if (error) { setBusy(false); setNotice({ kind: 'bad', text: error.message }); return; }
-    const completed = await supabase.functions.invoke('complete-member-password-change');
-    if (completed.error || completed.data?.error) { setBusy(false); setNotice({ kind: 'bad', text: completed.data?.error || completed.error?.message || 'Could not finish password recovery.' }); return; }
-    await supabase.auth.signOut();
-    setBusy(false); setRecoveryStep('idle'); setRecoveryOtp(''); setRecoveryPassword(''); setPassword('');
-    setNotice({ kind: 'good', text: 'Password updated. Sign in using your mobile number and new password.' });
+    setNotice({ kind: 'bad', text: 'Password reset does not use SMS. Please contact gym reception or an administrator to issue a temporary password.' });
   }
 
   async function updateMemberPhone(member: Member) {
@@ -443,12 +373,19 @@ export default function Dashboard() {
       setShowForm(false);
       const memberId = result.data as string;
       const contactUpdate = await supabase.from('members').update({
-        phone: form.phone.trim() || null,
+        phone: form.phone.trim(),
         external_member_id: form.external_member_id.trim() || null,
       }).eq('id', memberId);
-      setNotice(contactUpdate.error
-        ? { kind: 'bad', text: `Member created, but the phone / external ID could not be saved: ${contactUpdate.error.message}` }
-        : { kind: 'good', text: 'Member created. They can register using this mobile number and wait for admin approval before entering the member portal.' });
+      if (contactUpdate.error) {
+        setNotice({ kind: 'bad', text: `Member created, but the phone / external ID could not be saved: ${contactUpdate.error.message}` });
+      } else {
+        const account = await supabase.functions.invoke('create-member-login', { body: { member_id: memberId } });
+        if (account.error || account.data?.error) {
+          setNotice({ kind: 'bad', text: `Member record created, but login creation failed: ${account.data?.message || account.data?.error || account.error?.message || 'Unknown error'}. You can retry after checking the phone number.` });
+        } else {
+          setNotice({ kind: 'good', text: `Member created. Login mobile: ${form.phone.trim()} · Temporary password: ${account.data.temporary_password}. Give this password to the member privately. Their account remains pending until an administrator approves it.` });
+        }
+      }
       await refresh();
     }
     setBusy(false);
@@ -642,35 +579,15 @@ export default function Dashboard() {
 
   if (!session) return <main className="center"><form className="auth-card" onSubmit={signIn}>
     <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p>
-    <h1>{authMode === 'login' ? 'Welcome back' : authMode === 'member-signup' ? 'Create your member account' : 'Create a staff login'}</h1>
-    <p className="muted">{authMode === 'member-signup' ? 'Create an account using your mobile number and password. No SMS verification is required; gym staff must approve your request before you can access your membership.' : authMode === 'signup' ? 'Create an account using your mobile number. A gym owner can then assign your staff role.' : 'Sign in using your mobile number and password.'}</p>
+    <h1>Welcome back</h1>
+    <p className="muted">Sign in using the mobile number registered by your gym and your password. New member accounts are created by gym staff and activated by an administrator. No SMS or verification code is required.</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
-    {recoveryStep === 'member-signup-otp' ? <>
-      <p className="muted">Enter the verification code sent to {memberSignupPhone}.</p>
-      <label>SMS verification code<input type="text" inputMode="numeric" autoComplete="one-time-code" required value={memberSignupOtp} onChange={e => setMemberSignupOtp(e.target.value)} /></label>
-      <button type="button" className="button primary" disabled={busy || !memberSignupOtp.trim()} onClick={() => void verifyMemberSignupOtp()}>{busy ? 'Verifying…' : 'Verify and connect membership'}</button>
-      <button type="button" className="text-button" onClick={() => { setRecoveryStep('idle'); setMemberSignupOtp(''); setAuthMode('login'); }}>Back to sign in</button>
-    </> : recoveryStep === 'idle' ? <>
-      <label>{authMode === 'member-signup' ? 'Mobile number' : 'Mobile number'}
-        <input type="tel" inputMode="tel" autoComplete="tel" required value={phone} onChange={e => setPhone(e.target.value)} placeholder="+2010XXXXXXXX" />
-      </label>
-      <label>Password<input type="password" minLength={authMode === 'member-signup' ? 10 : authMode === 'login' ? 1 : 8} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required value={password} onChange={e => setPassword(e.target.value)} /></label>
-      <button type="submit" className="button primary" disabled={busy} aria-disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : authMode === 'member-signup' ? 'Create account — request approval' : 'Create staff account'}</button>
-      {authMode === 'login' && <button type="button" className="text-button" disabled={busy} onClick={() => void startPasswordRecovery()}>Forgot password?</button>}
-      {authMode === 'login' ? <>
-        <button type="button" className="text-button" onClick={() => { setAuthMode('member-signup'); setRecoveryStep('idle'); setNotice(null); setPassword(''); }}>New gym member? Create account with mobile</button>
-        
-      </> : <button type="button" className="text-button" onClick={() => { setAuthMode('login'); setRecoveryStep('idle'); setNotice(null); setPassword(''); }}>Back to sign in</button>}
-    </> : recoveryStep === 'phone-otp' ? <>
-      <p className="muted">Enter the verification code sent to {phone}.</p>
-      <label>SMS verification code<input inputMode="numeric" autoComplete="one-time-code" required value={recoveryOtp} onChange={e => setRecoveryOtp(e.target.value)} /></label>
-      <button type="button" className="button primary" disabled={busy || !recoveryOtp.trim()} onClick={() => void verifyPhoneRecovery()}>{busy ? 'Verifying…' : 'Verify number'}</button>
-      <button type="button" className="text-button" onClick={() => { setRecoveryStep('idle'); setRecoveryOtp(''); }}>Back to sign in</button>
-    </> : <>
-      <label>New password<input type="password" minLength={10} autoComplete="new-password" required value={recoveryPassword} onChange={e => setRecoveryPassword(e.target.value)} /></label>
-      <button type="button" className="button primary" disabled={busy || recoveryPassword.length < 10} onClick={() => void savePhoneRecoveryPassword()}>{busy ? 'Updating…' : 'Save new password'}</button>
-      <button type="button" className="text-button" onClick={() => { setRecoveryStep('idle'); setRecoveryOtp(''); setRecoveryPassword(''); }}>Back to sign in</button>
-    </>}
+    <label>Mobile number
+      <input type="tel" inputMode="tel" autoComplete="tel" required value={phone} onChange={e => setPhone(e.target.value)} placeholder="010XXXXXXXX" />
+    </label>
+    <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></label>
+    <button type="submit" className="button primary" disabled={busy} aria-disabled={busy}>{busy ? 'Please wait…' : 'Sign in'}</button>
+    <button type="button" className="text-button" disabled={busy} onClick={() => void startPasswordRecovery()}>Forgot password?</button>
   </form></main>;
 
   if (adminAccess === 'checking') return <main className="center"><section className="auth-card"><h1>Checking admin access</h1><p className="muted">GymOS verifies your owner role before loading private gym records.</p></section></main>;
