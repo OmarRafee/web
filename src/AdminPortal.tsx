@@ -61,7 +61,6 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data } = supabase.auth.onAuthStateChange((_event, current) => setSession(current));
     return () => data.subscription.unsubscribe();
   }, []);
