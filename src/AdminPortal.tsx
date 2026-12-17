@@ -40,6 +40,8 @@ export default function Dashboard() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [form, setForm] = useState({ first_name: '', last_name: '', email: '', member_number: '', external_member_id: '', plan_id: '' });
+  const [inbodyMode, setInbodyMode] = useState<'manual' | 'import' | 'integration'>('manual');
+  const [inbodyImportSummary, setInbodyImportSummary] = useState('');
   const [inbodyForm, setInbodyForm] = useState({ member_id: '', weight: '', height: '', bmi: '', bodyFat: '', fatMass: '', muscle: '', skeletalMuscle: '', water: '', protein: '', minerals: '', waistHip: '', visceral: '', ecw: '', bmr: '', score: '', targetWeight: '', weightControl: '', fatControl: '', muscleControl: '', leanRightArm: '', leanLeftArm: '', leanTrunk: '', leanRightLeg: '', leanLeftLeg: '', fatRightArm: '', fatLeftArm: '', fatTrunk: '', fatRightLeg: '', fatLeftLeg: '', reportNotes: '', visible: true });
   const [classForm, setClassForm] = useState({ title: '', class_type_id: '', trainer_id: '', starts_at: '', ends_at: '', capacity: 16 });
   const [editingClassId, setEditingClassId] = useState<string | null>(null);
@@ -288,6 +290,76 @@ export default function Dashboard() {
     setBusy(false);
   }
 
+  async function importInBodyCsv(file: File) {
+    if (!supabase || !branches[0]) return;
+    setBusy(true); setInbodyImportSummary('');
+    try {
+      const text = await file.text();
+      const matrix: string[][] = [];
+      let row: string[] = [], cell = '', quoted = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '"' && quoted && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') quoted = !quoted;
+        else if (ch === ',' && !quoted) { row.push(cell); cell = ''; }
+        else if ((ch === '\n' || ch === '\r') && !quoted) {
+          if (ch === '\r' && text[i + 1] === '\n') i++;
+          row.push(cell); if (row.some(value => value.trim())) matrix.push(row);
+          row = []; cell = '';
+        } else cell += ch;
+      }
+      row.push(cell); if (row.some(value => value.trim())) matrix.push(row);
+      if (matrix.length < 2) throw new Error('The CSV must contain a header row and at least one measurement.');
+      const headers = matrix[0].map(value => value.trim().toLowerCase().replace(/[\s-]+/g, '_'));
+      const aliases: Record<string,string> = {
+        member_id:'member_number', member_no:'member_number', id:'member_number',
+        external_id:'external_member_id', measured_date:'measured_at', date:'measured_at',
+        weight:'weight_kg', height:'height_cm', body_fat:'body_fat_percent',
+        fat_mass:'body_fat_mass_kg', muscle_mass:'muscle_mass_kg',
+        skeletal_muscle:'skeletal_muscle_mass_kg', body_water:'total_body_water_l',
+        total_body_water:'total_body_water_l', visceral_fat:'visceral_fat_level',
+        bmr:'basal_metabolic_rate_kcal', score:'inbody_score'
+      };
+      const mapped = headers.map(header => aliases[header] || header);
+      const numericFields = ['weight_kg','height_cm','bmi','body_fat_percent','body_fat_mass_kg','muscle_mass_kg','skeletal_muscle_mass_kg','total_body_water_l','protein_kg','minerals_kg','waist_hip_ratio','visceral_fat_level','ecw_tbw_ratio','basal_metabolic_rate_kcal','inbody_score'];
+      const allowed = new Set([...numericFields,'measured_at','report_notes','member_number','external_member_id']);
+      const inserts: any[] = [];
+      const skipped: string[] = [];
+      for (const cells of matrix.slice(1)) {
+        const record: Record<string,string> = {};
+        mapped.forEach((key,index) => { if (key) record[key] = (cells[index] || '').trim(); });
+        const member = members.find(item =>
+          (record.member_number && item.member_number.toLowerCase() === record.member_number.toLowerCase()) ||
+          (record.external_member_id && (item.external_member_id || '').toLowerCase() === record.external_member_id.toLowerCase())
+        );
+        if (!member) { skipped.push(record.member_number || record.external_member_id || 'Unknown member'); continue; }
+        const values: Record<string,any> = {};
+        for (const key of numericFields) {
+          if (record[key] !== undefined && record[key] !== '') {
+            const value = Number(record[key].replace(',', '.'));
+            if (!Number.isFinite(value)) throw new Error('Invalid number in column ' + key + '.');
+            values[key] = value;
+          }
+        }
+        if (!Object.keys(values).length) { skipped.push(record.member_number || member.member_number); continue; }
+        for (const key of Object.keys(record)) if (!allowed.has(key)) delete record[key];
+        inserts.push({
+          organization_id: branches[0].organization_id, member_id: member.id,
+          measured_at: record.measured_at ? new Date(record.measured_at).toISOString() : new Date().toISOString(),
+          ...values, report_notes: record.report_notes || 'Imported from device/system CSV',
+          source: 'inbody_import', member_visible: true, created_by: session.user.id
+        });
+      }
+      if (!inserts.length) throw new Error('No rows could be imported. Include member_number or external_member_id and at least one measurement column.');
+      const { error } = await supabase.from('inbody_measurements').insert(inserts);
+      if (error) throw error;
+      setInbodyImportSummary(`Imported ${inserts.length} measurement(s). Skipped ${skipped.length} row(s) without a matching member or measurements.${skipped.length ? ' Unmatched: ' + skipped.slice(0,8).join(', ') : ''}`);
+      setNotice({ kind: 'good', text: `Imported ${inserts.length} InBody measurement(s) from ${file.name}.` });
+    } catch (error: any) {
+      setNotice({ kind: 'bad', text: error?.message || 'Could not import this CSV file.' });
+    } finally { setBusy(false); }
+  }
+
   async function saveInBody(event: FormEvent) {
     event.preventDefault();
     if (!supabase || !branches[0] || !inbodyForm.member_id) return;
@@ -392,9 +464,21 @@ export default function Dashboard() {
       </form>
       <div className="table-wrap"><table><thead><tr><th>CLASS</th><th>STARTS AT</th><th>ENDS AT</th><th>CAPACITY</th><th>STATUS</th><th>ADMIN ACTIONS</th></tr></thead><tbody>{classes.map(c=><tr key={c.id}><td>{c.title}</td><td>{new Date(c.starts_at).toLocaleString()}</td><td>{new Date(c.ends_at).toLocaleTimeString()}</td><td>{c.capacity}</td><td>{c.status}</td><td><button className="text-button" disabled={busy || c.status !== 'scheduled'} onClick={() => editClass(c)}>Edit</button><button className="text-button" disabled={busy || c.status !== 'scheduled'} onClick={() => void deleteClass(c)}>Delete</button></td></tr>)}{!classes.length&&<tr><td colSpan={6} className="empty">No classes have been created yet.</td></tr>}</tbody></table></div>
     </section>}
-    {activePage === 'inbody' && <div className="settings-grid"><section className="panel table-panel"><h2>Record InBody measurement</h2><p>Different devices show different readings; enter every field available. Only owner, manager, and nutritionist roles can save measurements.</p><form onSubmit={saveInBody} className="form-grid"><label>Member<select required value={inbodyForm.member_id} onChange={e => setInbodyForm({ ...inbodyForm, member_id: e.target.value })}><option value="">Choose member</option>{members.map(m => <option key={m.id} value={m.id}>{m.first_name} {m.last_name} · {m.member_number}</option>)}</select></label>{([
-      ['weight','Weight (kg)'],['height','Height (cm)'],['bmi','BMI'],['bodyFat','Body fat (%)'],['fatMass','Fat mass (kg)'],['muscle','Muscle mass (kg)'],['skeletalMuscle','Skeletal muscle mass (kg)'],['water','Total body water (L)'],['protein','Protein (kg)'],['minerals','Minerals (kg)'],['waistHip','Waist / hip ratio'],['visceral','Visceral fat level'],['ecw','ECW / TBW ratio'],['bmr','Basal metabolic rate (kcal)'],['score','InBody score'],['targetWeight','Target weight (kg)'],['weightControl','Weight control (kg)'],['fatControl','Fat control (kg)'],['muscleControl','Muscle control (kg)'],
-    ] as const).map(([key,label]) => <label key={key}>{label}<input type="number" step="0.01" value={inbodyForm[key]} onChange={e => setInbodyForm({ ...inbodyForm, [key]: e.target.value })} /></label>)}<h3>Segmental lean mass · kg</h3>{([['leanRightArm','Right arm'],['leanLeftArm','Left arm'],['leanTrunk','Trunk'],['leanRightLeg','Right leg'],['leanLeftLeg','Left leg']] as const).map(([key,label])=><label key={key}>{label}<input type="number" min="0" step="0.01" value={inbodyForm[key]} onChange={e=>setInbodyForm({...inbodyForm,[key]:e.target.value})}/></label>)}<h3>Segmental fat mass · kg</h3>{([['fatRightArm','Right arm'],['fatLeftArm','Left arm'],['fatTrunk','Trunk'],['fatRightLeg','Right leg'],['fatLeftLeg','Left leg']] as const).map(([key,label])=><label key={key}>{label}<input type="number" min="0" step="0.01" value={inbodyForm[key]} onChange={e=>setInbodyForm({...inbodyForm,[key]:e.target.value})}/></label>)}<label>Gym notes<textarea maxLength={2000} rows={3} value={inbodyForm.reportNotes} onChange={e=>setInbodyForm({...inbodyForm,reportNotes:e.target.value})}/></label><label className="check-label"><input type="checkbox" checked={inbodyForm.visible} onChange={e => setInbodyForm({ ...inbodyForm, visible: e.target.checked })} /> Share result with member app</label><button className="button primary" disabled={busy || !inbodyForm.member_id}>{busy ? 'Saving…' : 'Save measurement'}</button></form></section><section className="panel table-panel"><h2>Measurement workflow</h2><p>Values are stored in Supabase; empty fields stay null. The member app compares scans and displays all saved details when sharing is enabled. Segmental values are entered by body region. Automatic PDF/device imports need the InBody export or API format.</p></section></div>}
+    {activePage === 'inbody' && <div className="settings-grid">
+      <section className="panel table-panel"><h2>InBody measurements</h2><p>Choose how measurements enter GymOS. All imported and manually entered results use the existing InBody records and appear in the member portal when shared.</p>
+        <div className="form-grid">
+          <button type="button" className={inbodyMode === 'manual' ? 'button primary' : 'button secondary'} onClick={() => setInbodyMode('manual')}>Manual entry</button>
+          <button type="button" className={inbodyMode === 'import' ? 'button primary' : 'button secondary'} onClick={() => setInbodyMode('import')}>Import device/system CSV</button>
+          <button type="button" className={inbodyMode === 'integration' ? 'button primary' : 'button secondary'} onClick={() => setInbodyMode('integration')}>Connect device / system</button>
+        </div>
+        {inbodyMode === 'manual' && <><h3>Record a measurement manually</h3><form onSubmit={saveInBody} className="form-grid"><label>Member<select required value={inbodyForm.member_id} onChange={e => setInbodyForm({ ...inbodyForm, member_id: e.target.value })}><option value="">Choose member</option>{members.map(m => <option key={m.id} value={m.id}>{m.first_name} {m.last_name} · {m.member_number}</option>)}</select></label>{([
+          ['weight','Weight (kg)'],['height','Height (cm)'],['bmi','BMI'],['bodyFat','Body fat (%)'],['fatMass','Fat mass (kg)'],['muscle','Muscle mass (kg)'],['skeletalMuscle','Skeletal muscle mass (kg)'],['water','Total body water (L)'],['protein','Protein (kg)'],['minerals','Minerals (kg)'],['waistHip','Waist / hip ratio'],['visceral','Visceral fat level'],['ecw','ECW / TBW ratio'],['bmr','Basal metabolic rate (kcal)'],['score','InBody score'],['targetWeight','Target weight (kg)'],['weightControl','Weight control (kg)'],['fatControl','Fat control (kg)'],['muscleControl','Muscle control (kg)'],
+        ] as const).map(([key,label]) => <label key={key}>{label}<input type="number" step="0.01" value={inbodyForm[key]} onChange={e => setInbodyForm({ ...inbodyForm, [key]: e.target.value })} /></label>)}<h3>Segmental lean mass · kg</h3>{([['leanRightArm','Right arm'],['leanLeftArm','Left arm'],['leanTrunk','Trunk'],['leanRightLeg','Right leg'],['leanLeftLeg','Left leg']] as const).map(([key,label])=><label key={key}>{label}<input type="number" min="0" step="0.01" value={inbodyForm[key]} onChange={e=>setInbodyForm({...inbodyForm,[key]:e.target.value})}/></label>)}<h3>Segmental fat mass · kg</h3>{([['fatRightArm','Right arm'],['fatLeftArm','Left arm'],['fatTrunk','Trunk'],['fatRightLeg','Right leg'],['fatLeftLeg','Left leg']] as const).map(([key,label])=><label key={key}>{label}<input type="number" min="0" step="0.01" value={inbodyForm[key]} onChange={e=>setInbodyForm({...inbodyForm,[key]:e.target.value})}/></label>)}<label>Gym notes<textarea maxLength={2000} rows={3} value={inbodyForm.reportNotes} onChange={e=>setInbodyForm({...inbodyForm,reportNotes:e.target.value})}/></label><label className="check-label"><input type="checkbox" checked={inbodyForm.visible} onChange={e => setInbodyForm({ ...inbodyForm, visible: e.target.checked })} /> Share result with member portal</label><button className="button primary" disabled={busy || !inbodyForm.member_id}>{busy ? 'Saving…' : 'Save measurement'}</button></form></>}
+        {inbodyMode === 'import' && <><h3>Import a device or gym-system export</h3><p>Export the scan results as a CSV file from the InBody device software or your existing gym system, then upload it here. Match members using GymOS member number or external system member ID.</p><label>Choose CSV file<input type="file" accept=".csv,text/csv" disabled={busy} onChange={e => { const file=e.currentTarget.files?.[0]; if(file) void importInBodyCsv(file); e.currentTarget.value=''; }} /></label><p className="muted">Supported headers include member_number, external_member_id, measured_at, weight_kg, height_cm, bmi, body_fat_percent, body_fat_mass_kg, skeletal_muscle_mass_kg, total_body_water_l, visceral_fat_level, basal_metabolic_rate_kcal and inbody_score. Common short labels such as Weight, Body Fat and Score are also recognized.</p><div className="mini-row"><span><strong>Import status</strong><small>{inbodyImportSummary || 'Waiting for a CSV export.'}</small></span><b>{busy ? 'Importing…' : 'Ready'}</b></div></>}
+        {inbodyMode === 'integration' && <><h3>Direct device / system connection</h3><p>GymOS is ready to store imported InBody results, but a live connection requires the exact device model or gym software and its supported API, export protocol, or integration credentials.</p><div className="mini-row"><span><strong>InBody device software export</strong><small>Available now through the CSV import option.</small></span><b>Supported</b></div><div className="mini-row"><span><strong>Live API / automatic sync</strong><small>Not connected yet. No device credentials or external system endpoints are configured.</small></span><b>Setup required</b></div><p>To activate automatic sync, provide the InBody model (for example, the exact machine series), the software name/version used by the gym, and its API or integration documentation. Never paste passwords or secret API keys into this page.</p><button type="button" className="button secondary" onClick={() => setInbodyMode('import')}>Use CSV import for now</button></>}
+      </section>
+      <section className="panel table-panel"><h2>How results reach members</h2><p>Manual entry is saved as a manual scan. CSV uploads are labeled as device/system imports. Members only see results when the measurement is marked visible. The website does not claim a device is connected until its actual integration is configured and tested.</p><p className="muted">Existing records and the mobile app's InBody screen remain unchanged.</p></section>
+    </div>}
     {activePage === 'settings' && <div className="settings-grid">
       <section className="panel table-panel"><h2>Gym entry pass</h2><p>Select the system your gym actually uses. QR is supported in Expo Go; NFC requires compatible hardware and a native iOS build.</p>
         <label>Member pass mode<select value={passMode} onChange={e => setPassMode(e.target.value as 'qr' | 'nfc' | 'both')}><option value="qr">QR code</option><option value="nfc">NFC</option><option value="both">QR and NFC</option></select></label>
