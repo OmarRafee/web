@@ -30,3 +30,7 @@ alter table public.member_user_links
     'verified_phone_otp',
     'verified_email_and_phone'
   ]));
+
+alter table public.members
+  add constraint members_phone_e164_check
+  check (phone is null or phone ~ '^\\+[1-9][0-9]{7,14}$');
