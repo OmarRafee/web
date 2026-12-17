@@ -20,6 +20,7 @@ export default function MemberPortal({session}:{session:Session}){
  const [workouts,setWorkouts]=useState<any[]>([]),[exercises,setExercises]=useState<any[]>([]),[attendance,setAttendance]=useState<any[]>([]),[inbody,setInbody]=useState<any[]>([]),[goals,setGoals]=useState<any[]>([]),[guests,setGuests]=useState<any[]>([]),[updates,setUpdates]=useState<any[]>([]);
  const [notice,setNotice]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[pass,setPass]=useState(''),[passExpiresAt,setPassExpiresAt]=useState<number|null>(null),[passSecondsLeft,setPassSecondsLeft]=useState(0);
  const [guest,setGuest]=useState({name:'',phone:'',date:new Date().toISOString().slice(0,10)}),[goal,setGoal]=useState({title:'',type:'attendance',current:'0',target:'',unit:'days',date:''}),[feedback,setFeedback]=useState({category:'app',rating:5,message:''}),[workout,setWorkout]=useState({id:'',weight:'',reps:'',sets:'3'}),[freezeDays,setFreezeDays]=useState(7);
+ const [newPassword,setNewPassword]=useState(''),[confirmPassword,setConfirmPassword]=useState(''),[passwordBusy,setPasswordBusy]=useState(false);
  useEffect(()=>{void load();},[session.user.id]);
  useEffect(()=>{
   if(page!=='My Pass'||!member||member.status!=='active')return;
@@ -92,6 +93,18 @@ export default function MemberPortal({session}:{session:Session}){
   }catch(error){setError(`Could not sign out: ${error instanceof Error?error.message:'Please try again.'}`);}
   finally{setBusy(false);}
  }
+ async function changePassword(event:React.FormEvent<HTMLFormElement>){
+  event.preventDefault();
+  msg('');
+  if(newPassword.length<10){msg('Use at least 10 characters for your new password.',true);return;}
+  if(newPassword!==confirmPassword){msg('The new passwords do not match.',true);return;}
+  setPasswordBusy(true);
+  const {error:passwordError}=await supabase.auth.updateUser({password:newPassword});
+  setPasswordBusy(false);
+  if(passwordError){msg(passwordError.message,true);return;}
+  setNewPassword('');setConfirmPassword('');
+  msg('Your password has been changed successfully.');
+ }
  const card=(title:string,children:any)=><section style={box}><h2 style={{fontSize:18,margin:'0 0 14px',color:'#203329'}}>{title}</h2>{children}</section>;
  const input=(title:string,value:string,change:(v:string)=>void,placeholder:string,type='text')=><label style={{display:'block',fontSize:12,fontWeight:700,color:'#526158',marginBottom:10}}>{title}<input style={field} type={type} inputMode={type==='tel'?'tel':type==='number'?'decimal':undefined} autoComplete={type==='tel'?'tel':undefined} value={value} onChange={e=>change(e.target.value)} placeholder={placeholder}/></label>;
  const action=(title:string,fn:()=>void,secondaryMode=false)=><button style={secondaryMode?secondary:button} disabled={busy} onClick={fn}>{busy?'Please wait…':title}</button>;
@@ -111,6 +124,6 @@ export default function MemberPortal({session}:{session:Session}){
  {page==='Guests'&&<div className="member-grid"><div>{card('Invite a guest',<><p style={muted}>{active?.membership_plans?.guest_passes_per_period ?? 0} guest passes per subscription · {guests.filter(g=>g.membership_id===active?.id&&g.status!=='cancelled').length} used on this subscription.</p>{input('Guest name',guest.name,v=>setGuest(x=>({...x,name:v})),'Friend name')}{input('Mobile number',guest.phone,v=>setGuest(x=>({...x,phone:v})),'010XXXXXXXX','tel')}{input('Visit date',guest.date,v=>setGuest(x=>({...x,date:v})),'','date')}{action('Register guest',()=>void run(()=>supabase.rpc('register_member_invitation',{p_guest_name:guest.name,p_guest_email:null,p_guest_phone:guest.phone||null,p_visit_on:guest.date}),'Guest registered.'))}</>)}</div><div>{card('Guest history',guests.map(g=><div className="member-list-row" key={g.id}><b>{g.guest_name}</b><p style={muted}>{date(g.visit_on)} · {g.status}</p></div>))}</div></div>}
  {page==='Updates'&&card('Gym announcements',updates.map(x=><div className="member-list-row" key={x.id}><b>{x.title}</b><p>{x.body}</p><small style={muted}>{date(x.starts_at)}</small></div>))}
  {page==='Feedback'&&card('Send feedback',<>{<label style={small}>TOPIC<select style={field} value={feedback.category} onChange={e=>setFeedback(v=>({...v,category:e.target.value}))}>{['app','classes','facilities','staff','other'].map(x=><option key={x}>{x}</option>)}</select></label>}<label style={small}>RATING<select style={field} value={feedback.rating} onChange={e=>setFeedback(v=>({...v,rating:Number(e.target.value)}))}>{[5,4,3,2,1].map(x=><option key={x}>{x}</option>)}</select></label><textarea style={{...field,height:120,padding:12}} value={feedback.message} onChange={e=>setFeedback(v=>({...v,message:e.target.value}))} placeholder="What should we know?"/><div style={{marginTop:12}}>{action('Send feedback',()=>void run(()=>supabase.from('member_feedback').insert({organization_id:member.organization_id,member_id:member.id,branch_id:member.home_branch_id,category:feedback.category,rating:feedback.rating,message:feedback.message}),'Feedback sent.'))}</div></>)}
- {page==='Profile'&&card('Your account',<><h3>{member.first_name} {member.last_name}</h3><p style={muted}>{displayEgyptianPhone(session.user.phone)==='—'?'Verified mobile account':displayEgyptianPhone(session.user.phone)}</p><p style={muted}>Member number · {member.member_number}</p><p style={muted}>Account status · {member.status}</p><button style={secondary} onClick={()=>void signOut()}>Sign out</button></>)}
+ {page==='Profile'&&<div style={{display:'grid',gap:16}}>{card('Your account',<><h3>{member.first_name} {member.last_name}</h3><p style={muted}>{displayEgyptianPhone(session.user.phone)==='—'?'Mobile account':displayEgyptianPhone(session.user.phone)}</p><p style={muted}>Member number · {member.member_number}</p><p style={muted}>Account status · {member.status}</p></>)}{card('Change password',<form onSubmit={changePassword}><p style={muted}>Choose a strong password with at least 10 characters. Your password is private and is never shown to gym staff.</p><label style={{display:'block',fontSize:12,fontWeight:700,color:'#526158',marginBottom:10}}>New password<input style={field} type="password" autoComplete="new-password" minLength={10} required value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="At least 10 characters"/></label><label style={{display:'block',fontSize:12,fontWeight:700,color:'#526158',marginBottom:10}}>Confirm new password<input style={field} type="password" autoComplete="new-password" minLength={10} required value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} placeholder="Enter the new password again"/></label><button style={button} type="submit" disabled={passwordBusy}>{passwordBusy?'Updating password…':'Save new password'}</button></form>)}{card('Account session',<button style={secondary} onClick={()=>void signOut()}>Sign out</button>)}</div>}
  </div></main></div>;
 }
