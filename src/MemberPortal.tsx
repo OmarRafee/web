@@ -14,7 +14,7 @@ const muted:any={color:'#78877e',fontSize:13,lineHeight:1.6};
 const small:any={fontSize:10,letterSpacing:1.1,fontWeight:800,color:'#7b8b80'};
 const date=(v:string)=>new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
 export default function MemberPortal({session}:{session:Session}){
- const [page,setPage]=useState<Page>('Home'),[member,setMember]=useState<Member|null>(null),[gym,setGym]=useState('GymOS'),[currency,setCurrency]=useState('EGP'),[navOpen,setNavOpen]=useState(false);
+ const [page,setPage]=useState<Page>('Home'),[member,setMember]=useState<Member|null>(null),[gym,setGym]=useState('GymOS'),[currency,setCurrency]=useState('EGP'),[navOpen,setNavOpen]=useState(false),[accountState,setAccountState]=useState<'pending'|'rejected'|null>(null);
  const [occupancy,setOccupancy]=useState<any>(null),[memberships,setMemberships]=useState<any[]>([]),[plans,setPlans]=useState<any[]>([]),[classes,setClasses]=useState<any[]>([]),[bookings,setBookings]=useState<any[]>([]);
  const [workouts,setWorkouts]=useState<any[]>([]),[exercises,setExercises]=useState<any[]>([]),[attendance,setAttendance]=useState<any[]>([]),[inbody,setInbody]=useState<any[]>([]),[goals,setGoals]=useState<any[]>([]),[guests,setGuests]=useState<any[]>([]),[updates,setUpdates]=useState<any[]>([]);
  const [notice,setNotice]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[pass,setPass]=useState(''),[passExpiresAt,setPassExpiresAt]=useState<number|null>(null),[passSecondsLeft,setPassSecondsLeft]=useState(0);
@@ -30,17 +30,29 @@ export default function MemberPortal({session}:{session:Session}){
  useEffect(()=>{if(!passExpiresAt)return;const timer=window.setInterval(()=>setPassSecondsLeft(Math.max(0,Math.ceil((passExpiresAt-Date.now())/1000))),500);return()=>window.clearInterval(timer);},[passExpiresAt]);
  async function load(){
   setError('');
-  const {data:linkedMemberId,error:linkError}=await supabase.rpc('link_member_by_verified_phone');
-  if(linkError){
-   setMember(null);
-   const message=linkError.message||'Automatic member linking failed.';
-   if(message.includes('NO_ACTIVE_MEMBER_FOR_PHONE')) setError('No active GymOS member record matches this verified mobile number. Ask the gym to check the phone number saved on your membership.');
-   else if(message.includes('PHONE_MATCHES_MULTIPLE_GYMS')) setError('This mobile number matches more than one gym record. Contact the gym administrator to resolve the duplicate before signing in.');
-   else if(message.includes('MEMBER_ALREADY_LINKED_TO_ANOTHER_ACCOUNT')) setError('This gym membership is already linked to another account. Contact the gym administrator if you believe this is a mistake.');
-   else if(message.includes('PHONE_NOT_VERIFIED')) setError('Verify your mobile number by SMS before accessing your gym account.');
-   else setError(message);
-   return;
+  setAccountState(null);
+  let linkedMemberId: string | null = null;
+  const approved = await supabase.rpc('claim_approved_member_account');
+  if (!approved.error && approved.data) {
+   linkedMemberId = approved.data as string;
+  } else {
+   const {data:request}=await supabase.from('member_account_requests').select('status,rejection_reason').eq('user_id',session.user.id).order('created_at',{ascending:false}).limit(1).maybeSingle();
+   if(request?.status==='pending'){setMember(null);setAccountState('pending');return;}
+   if(request?.status==='rejected'){setMember(null);setAccountState('rejected');setError(request.rejection_reason||'Your registration was not approved. Please contact the gym reception.');return;}
+   const {data:legacyMemberId,error:linkError}=await supabase.rpc('link_member_by_verified_phone');
+   if(linkError){
+    setMember(null);
+    const message=linkError.message||'Automatic member linking failed.';
+    if(message.includes('NO_ACTIVE_MEMBER_FOR_PHONE')) setError('No active GymOS member record matches this mobile number. Ask the gym to check the phone number saved on your membership.');
+    else if(message.includes('PHONE_MATCHES_MULTIPLE_GYMS')) setError('This mobile number matches more than one gym record. Contact the gym administrator to resolve the duplicate before signing in.');
+    else if(message.includes('MEMBER_ALREADY_LINKED_TO_ANOTHER_ACCOUNT')) setError('This gym membership is already linked to another account. Contact the gym administrator if you believe this is a mistake.');
+    else if(message.includes('PHONE_NOT_VERIFIED')) setError('Your account has not been approved yet, or the gym has not linked it to a membership.');
+    else setError(message);
+    return;
+   }
+   linkedMemberId = legacyMemberId as string;
   }
+  if(!linkedMemberId){setMember(null);setError('Your approved gym membership could not be loaded. Contact the gym reception.');return;}
   const {data:link,error:le}=await supabase.from('member_user_links').select('member_id').eq('user_id',session.user.id).eq('member_id',linkedMemberId).is('revoked_at',null).maybeSingle();
   if(le){setError(le.message);return;} if(!link){setMember(null);setError('Gym membership linking could not be confirmed. Please sign out and try again.');return;}
   const {data:m,error:me}=await supabase.from('members').select('id,organization_id,first_name,last_name,member_number,status,home_branch_id').eq('id',link.member_id).maybeSingle();
@@ -80,6 +92,7 @@ export default function MemberPortal({session}:{session:Session}){
  const action=(title:string,fn:()=>void,secondaryMode=false)=><button style={secondaryMode?secondary:button} disabled={busy} onClick={fn}>{busy?'Please wait…':title}</button>;
  const money=(v:number,c:string)=>new Intl.NumberFormat(undefined,{style:'currency',currency:c||currency,maximumFractionDigits:0}).format(v/100);
  if(!member)return <div style={{maxWidth:500,margin:'60px auto',padding:24,...box}}><h1 style={{color:'#203329'}}>Gym membership not linked</h1><p style={muted}>GymOS links your account automatically using the mobile number you verified. No linking code is required.</p>{error&&<p style={{color:'#b33'}}>{error}</p>}<button style={secondary} onClick={()=>void signOut()}>Sign out</button></div>;
+ if(accountState) return <main style={{minHeight:'100vh',display:'grid',placeItems:'center',padding:24,background:'#f4f7f3'}}><section style={{...box,maxWidth:460,width:'100%',textAlign:'center'}}><div style={{fontSize:38,marginBottom:12}}>G</div><p style={small}>GYMOS MEMBER ACCESS</p><h1 style={{color:'#182b20'}}>{accountState==='pending'?'Registration awaiting approval':'Registration not approved'}</h1><p style={muted}>{accountState==='pending'?'Your account has been created successfully. A gym administrator must approve your membership before any personal gym information or features become available.':'Your registration was rejected or could not be matched. Please contact the gym reception for help.'}</p>{error&&<p style={{...muted,color:'#a33'}}>{error}</p>}<div style={{display:'flex',gap:10,justifyContent:'center',marginTop:18}}><button style={secondary} onClick={()=>void load()}>Check approval</button><button style={button} onClick={()=>void supabase.auth.signOut({scope:'local'})}>Sign out</button></div></section></main>;
  return <div className="member-shell">{navOpen&&<button type="button" className="member-nav-scrim" aria-label="Close navigation" onClick={()=>setNavOpen(false)}/>}<aside className={`member-sidebar ${navOpen?'open':''}`}><div className="member-brand"><span className="member-mark">G</span><span>{gym}<small>MEMBER SPACE</small></span></div><div className="member-identity"><b>{member.first_name} {member.last_name}</b><small>MEMBER · {member.member_number}</small></div><nav>{pages.map(p=><button key={p} className={page===p?'member-nav active':'member-nav'} onClick={()=>{setPage(p);setNavOpen(false);}}>{p}</button>)}</nav><button className="member-signout" onClick={()=>void signOut()}>Sign out</button></aside>
  <main className="member-main"><header className="member-top"><button type="button" className="member-menu-button" aria-label="Open navigation" aria-expanded={navOpen} onClick={()=>setNavOpen(v=>!v)}>{navOpen?'×':'☰'}</button><div><span style={small}>{gym.toUpperCase()} · MEMBER PORTAL</span><h1>{page}</h1></div><span>{session.user.phone}</span></header><div className="member-content">{notice&&<div className="member-message">{notice}</div>}{error&&<div className="member-error">{error}</div>}
  {page==='Home'&&<><div className="member-welcome"><div><span style={small}>YOUR TRAINING STARTS HERE</span><h2>Welcome back, {member.first_name}.</h2><p>Here’s your gym at a glance.</p></div><b>LIVE GYM DATA</b></div><div className="member-stats"><div style={box}><small>ACTIVE MEMBERSHIP</small><strong>{active?.membership_plans?.name||'No active plan'}</strong><p>{active?'Ends '+date(active.ends_at):'Contact your gym team'}</p></div><div style={box}><small>INSIDE RIGHT NOW</small><strong>{occupancy?.inside_count??'—'}{occupancy?.capacity?' / '+occupancy.capacity:''}</strong><p>{pct===null?'Capacity not configured':pct+'% of branch capacity'}</p></div><div style={box}><small>VISIT DAYS</small><strong>{attendanceDays.size}</strong><p>Recorded attendance days</p></div></div><div className="member-grid"><div style={{display:'grid',gap:16}}>{card('Gym updates',updates.slice(0,3).map(x=><div className="member-list-row" key={x.id}><b>{x.title}</b><p>{x.body}</p></div>))}{card('Upcoming classes',classes.slice(0,3).map(x=><div className="member-list-row" key={x.id}><b>{x.title}</b><p style={muted}>{date(x.starts_at)} · {x.branches?.name||gym}</p></div>))}</div><div style={{display:'grid',gap:16}}>{card('Your membership',active?<><b>{active.membership_plans?.name}</b><p style={muted}>Valid through {date(active.ends_at)}</p></>:<p style={muted}>No active membership.</p>)}{card('Quick access',pages.slice(1).map(p=><button key={p} style={{...secondary,margin:'4px'}} onClick={()=>setPage(p)}>{p}</button>))}</div></div></>}
