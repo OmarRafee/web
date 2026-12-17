@@ -54,6 +54,10 @@ export default function App() {
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,current)=>{
       setSession(current);
       if(event==='PASSWORD_RECOVERY') setRecoveryMode(true);
+      if(event==='SIGNED_IN' && window.sessionStorage.getItem('gymos-phone-password-recovery') === '1') {
+        window.sessionStorage.removeItem('gymos-phone-password-recovery');
+        setRecoveryMode(true);
+      }
       if(event==='SIGNED_OUT') setRecoveryMode(false);
     });
     return ()=>subscription.unsubscribe();
