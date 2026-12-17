@@ -88,7 +88,9 @@ export default function App() {
   if(access==='checking')return <div className="center"><div className="auth-card">Loading your GymOS workspace…</div></div>;
   if(access==='staff')return <AdminPortal/>;
   if(access==='member'||access==='unlinked')return <MemberPortal session={session}/>;
-  if(choice==='staff')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><AdminPortal/></>;
-  if(choice==='member')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><MemberPortal session={session}/></>;
-  return <div className="portal-choice"><div className="portal-choice-card"><div className="brand-mark">G</div><p className="eyebrow">GYMOS WORKSPACE</p><h1>Where would you like to go?</h1><p className="muted">This account has both staff and member access.</p><button className="button primary" onClick={()=>setChoice('staff')}>Gym management</button><button className="button secondary" onClick={()=>setChoice('member')}>Member experience</button><button className="text-button" onClick={()=>void supabase.auth.signOut()}>Sign out</button></div></div>;
+  // Dual-access accounts default to the member experience unless the user is the organization owner.
+  if(access==='both' && !isOwner)return <MemberPortal session={session}/>;
+  if(access==='both' && isOwner && choice==='staff')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><AdminPortal/></>;
+  if(access==='both' && isOwner && choice==='member')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><MemberPortal session={session}/></>;
+  if(access==='both' && isOwner)return <div className="portal-choice"><div className="portal-choice-card"><div className="brand-mark">G</div><p className="eyebrow">GYMOS ADMIN</p><h1>Choose your workspace</h1><p className="muted">Select Gym Management or the Member Experience.</p><button className="button primary" onClick={()=>setChoice('staff')}>Gym management</button><button className="button secondary" onClick={()=>setChoice('member')}>Member experience</button><button className="text-button" onClick={()=>void supabase.auth.signOut()}>Sign out</button></div></div>;
 }
