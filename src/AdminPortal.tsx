@@ -395,7 +395,7 @@ export default function Dashboard() {
         return;
       }
       const normalizedPhone = normalizeEgyptianPhone(phone);
-      if (!/^\\+[1-9]\\d{7,14}$/.test(normalizedPhone)) {
+      if (!/^\+[1-9]\d{7,14}$/.test(normalizedPhone)) {
         setNotice({ kind: 'bad', text: 'Enter a valid Egyptian mobile number or your existing admin email address.' });
         return;
       }
