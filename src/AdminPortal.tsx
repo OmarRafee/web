@@ -258,7 +258,7 @@ export default function Dashboard() {
     const result = authMode === 'login'
       ? (identifier.includes('@')
           ? await supabase.auth.signInWithPassword({ email: identifier.toLowerCase(), password })
-          : await supabase.auth.signInWithPassword({ phone: identifier, password }))
+          : await supabase.auth.signInWithPassword({ phone: identifier.replace(/[^\\d+]/g, ''), password }))
       : await supabase.auth.signUp({ email: identifier.toLowerCase(), password });
     if (result.error) setNotice({ kind: 'bad', text: result.error.message });
     else if (authMode === 'signup' && !result.data.session) setNotice({ kind: 'good', text: 'Check your email to confirm your account. An organization owner must then assign your staff role.' });
@@ -269,7 +269,8 @@ export default function Dashboard() {
   async function startPasswordRecovery() {
     if (!supabase || !email.trim()) { setNotice({ kind: 'bad', text: 'Enter the email address or mobile number used for this account.' }); return; }
     setBusy(true);
-    const identifier = email.trim();
+    const rawIdentifier = email.trim();
+    const identifier = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase() : rawIdentifier.replace(/[^\\d+]/g, '');
     if (identifier.includes('@')) {
       const { error } = await supabase.auth.resetPasswordForEmail(identifier.toLowerCase(), { redirectTo: window.location.origin });
       setBusy(false);
@@ -288,7 +289,7 @@ export default function Dashboard() {
   async function verifyPhoneRecovery() {
     if (!supabase || !recoveryOtp.trim()) return;
     setBusy(true);
-    const { error } = await supabase.auth.verifyOtp({ phone: email.trim(), token: recoveryOtp.trim(), type: 'sms' });
+    const { error } = await supabase.auth.verifyOtp({ phone: email.trim().replace(/[^\\d+]/g, ''), token: recoveryOtp.trim(), type: 'sms' });
     setBusy(false);
     if (error) setNotice({ kind: 'bad', text: error.message });
     else { setRecoveryStep('new-password'); setNotice({ kind: 'good', text: 'Number verified. Choose a new password below.' }); }
@@ -526,7 +527,7 @@ export default function Dashboard() {
 
   if (!session) return <main className="center"><form className="auth-card" onSubmit={signIn}>
     <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p><h1>{authMode === 'login' ? 'Welcome back' : 'Create your login'}</h1>
-    <p className="muted">Staff accounts need an owner-assigned role before they can access gym records.</p>
+    <p className="muted">Use the email or mobile number registered with your GymOS account. New staff accounts need an owner-assigned role.</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     {recoveryStep === 'idle' ? <>
       <label>{authMode === 'login' ? 'Email or mobile number' : 'Email'}<input type={authMode === 'login' ? 'text' : 'email'} autoComplete={authMode === 'login' ? 'username' : 'email'} required value={email} onChange={e => setEmail(e.target.value)} placeholder={authMode === 'login' ? 'name@email.com or +2010…' : 'name@email.com'} /></label>
