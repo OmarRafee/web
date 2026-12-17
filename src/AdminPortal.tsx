@@ -784,7 +784,7 @@ export default function Dashboard() {
     <p className="muted">{isSignup ? 'Create an account with your Egyptian mobile number. Gym staff must approve it; if your member record is not created yet, staff will add it before approval. No SMS code is sent.' : 'Sign in with your mobile number and password. The existing admin email also works.'}</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     <label>{isSignup ? 'Mobile number' : 'Mobile number or admin email'}
-      <input type="text" inputMode="text" autoComplete="username" required value={phone} onChange={e => setPhone(e.target.value)} placeholder={isSignup ? '010XXXXXXXX' : '010XXXXXXXX or admin email'} />
+      <input type="text" inputMode={isSignup ? 'tel' : 'text'} autoComplete="username" required value={phone} onChange={e => setPhone(e.target.value)} placeholder={isSignup ? '010XXXXXXXX' : '010XXXXXXXX or admin email'} />
     </label>
     <label>Password<input type="password" autoComplete={isSignup ? 'new-password' : 'current-password'} minLength={isSignup ? 8 : undefined} required value={password} onChange={e => setPassword(e.target.value)} /></label>
     <button type="submit" className="button primary" disabled={busy} aria-disabled={busy}>{busy ? 'Please wait…' : isSignup ? 'Create member account' : 'Sign in'}</button>
