@@ -34,7 +34,6 @@ export default function Dashboard() {
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState('');
-  const [authMode] = useState<'login'>('login');
   const [adminAccess, setAdminAccess] = useState<'checking' | 'owner' | 'denied'>('checking');
   const [newAdminPhone, setNewAdminPhone] = useState('');
   const [newPlan, setNewPlan] = useState({ name: '', description: '', duration_days: 30, price: 0, guest_passes_per_period: 0, freeze_days_per_period: 0 });
@@ -43,7 +42,6 @@ export default function Dashboard() {
   const [passMode, setPassMode] = useState<'qr' | 'nfc' | 'both'>('qr');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
-  const [recoveryStep] = useState<'idle'>('idle');
   const [resetTarget, setResetTarget] = useState<Member | null>(null);
   const [temporaryPassword, setTemporaryPassword] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -340,7 +338,7 @@ export default function Dashboard() {
     setBusy(false);
     setNotice(error
       ? { kind: 'bad', text: error.message.includes('members_org_phone_normalized_unique') ? 'This mobile number is already assigned to another member in this gym.' : error.message }
-      : { kind: 'good', text: 'Mobile number saved for ' + member.first_name + ' ' + member.last_name + '. They can now create an account with this number and wait for gym admin approval.' });
+      : { kind: 'good', text: 'Mobile number saved for ' + member.first_name + ' ' + member.last_name + '. Create their login from the member registration flow; they cannot self-register.' });
     if (!error) await refresh();
   }
   async function addMember(event: FormEvent) {
