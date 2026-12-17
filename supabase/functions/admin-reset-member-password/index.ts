@@ -44,7 +44,7 @@ Deno.serve(async (req) => {
   const metadata = authData.user.app_metadata ?? {};
   const { error: updateError } = await admin.auth.admin.updateUserById(link.user_id, {
     password: temporaryPassword,
-    app_metadata: { ...metadata, force_password_change: true },
+    app_metadata: { ...metadata, force_password_change: true, force_password_change_after: new Date(Date.now() + 2000).toISOString() },
   });
   if (updateError) return reply(502, { error: 'PASSWORD_RESET_FAILED', message: updateError.message });
   return reply(200, { reset: true, force_password_change: true, message: 'Temporary password set. The member must change it after signing in.' });
