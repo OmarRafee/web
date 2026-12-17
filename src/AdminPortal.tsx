@@ -5,6 +5,7 @@ import { supabase } from './lib/supabase';
 import OperationsPortal from './OperationsPortal';
 
 type Member = { id: string; member_number: string; first_name: string; last_name: string; phone?: string | null; external_member_id?: string | null; status: string; home_branch_id: string | null };
+type AccountRequest = { id: string; user_id: string; phone_normalized: string; status: string; created_at: string };
 type Branch = { id: string; organization_id: string; name: string; capacity: number | null };
 type Plan = { id: string; name: string; duration_days: number; price_minor: number; currency: string; description: string | null; is_active: boolean; guest_passes_per_period: number; freeze_days_per_period: number };
 type Visit = { id: string; member_id: string; branch_id: string; event_type: string; source: string; occurred_at: string; members: { first_name: string; last_name: string; member_number: string } | null; branches: { name: string } | null };
@@ -18,6 +19,7 @@ type Notice = { kind: 'good' | 'bad'; text: string } | null;
 export default function Dashboard() {
   const [session, setSession] = useState<any>(null);
   const [members, setMembers] = useState<Member[]>([]);
+  const [accountRequests, setAccountRequests] = useState<AccountRequest[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [visits, setVisits] = useState<Visit[]>([]);
@@ -101,6 +103,9 @@ export default function Dashboard() {
       supabase.from('trainers').select('id,display_name,branch_id,status,bio,qualifications,specialties').eq('status', 'active').order('display_name'),
       supabase.from('member_feedback').select('id,category,rating,message,status,created_at,members(first_name,last_name,member_number)').order('created_at',{ascending:false}).limit(100),
     ]);
+    const accountRequestResult = branchResult.data?.[0]
+      ? await supabase.from('member_account_requests').select('id,user_id,phone_normalized,status,created_at').eq('organization_id', branchResult.data[0].organization_id).eq('status', 'pending').order('created_at', { ascending: false })
+      : { data: [] as AccountRequest[] };
     const occupancyResult = branchResult.data?.[0]
       ? await supabase.rpc('get_branch_occupancy', { p_branch_id: branchResult.data[0].id })
       : { data: null };
@@ -109,6 +114,7 @@ export default function Dashboard() {
       ? await supabase.from('member_app_features').select('allow_guest_invitations,max_guest_invites_per_day,member_pass_mode').eq('organization_id', branchResult.data[0].organization_id).maybeSingle()
       : { data: null };
     setMembers(memberResult.data ?? []);
+    setAccountRequests((accountRequestResult.data ?? []) as AccountRequest[]);
     setBranches(branchResult.data ?? []);
     setPlans(planResult.data ?? []);
     setVisits((visitResult.data ?? []).map(visit => ({
@@ -130,6 +136,19 @@ export default function Dashboard() {
     setStats({ activeMemberships: membershipCount.count ?? 0, todayCheckins: checkinCount.count ?? 0, totalVisits: visitCount.count ?? 0, inside: occupancy?.inside_count ?? null, capacity: occupancy?.capacity ?? null, occupancyUpdated: occupancy?.refreshed_at ?? '' });
     if (memberResult.error) setNotice({ kind: 'bad', text: memberResult.error.message });
     setBusy(false);
+  }
+
+  async function reviewMemberAccount(request: AccountRequest, action: 'approve' | 'reject') {
+    if (!supabase) return;
+    setBusy(true);
+    const { data, error } = await supabase.functions.invoke('manage-member-account-request', { body: { request_id: request.id, action } });
+    setBusy(false);
+    if (error || data?.error) {
+      setNotice({ kind: 'bad', text: data?.error || error?.message || 'Could not update this account request.' });
+      return;
+    }
+    setNotice({ kind: 'good', text: action === 'approve' ? `Approved ${request.phone_normalized}. The member can now sign in.` : `Rejected ${request.phone_normalized}.` });
+    await refresh();
   }
 
   async function saveGuestSettings(event: FormEvent) {
@@ -282,25 +301,32 @@ export default function Dashboard() {
         setNotice({ kind: 'bad', text: 'Enter a valid Egyptian mobile number (010XXXXXXXX) or international number (+2010XXXXXXXX).' });
         return;
       }
-      if (authMode === 'member-signup' && password.length < 10) {
-        setNotice({ kind: 'bad', text: 'Use a password with at least 10 characters.' });
-        return;
-      }
       if (authMode === 'member-signup') {
+        if (password.length < 10) {
+          setNotice({ kind: 'bad', text: 'Use a password with at least 10 characters.' });
+          return;
+        }
         const result = await supabase.auth.signUp({ phone: normalizedPhone, password });
         if (result.error) {
           setNotice({ kind: 'bad', text: result.error.message });
-        } else if (result.data.session && !result.data.user?.phone_confirmed_at) {
-          await supabase.auth.signOut();
-          setNotice({ kind: 'bad', text: 'SMS phone confirmation is not enabled. The gym administrator must enable Phone Auth and configure an SMS provider before members can create accounts.' });
-        } else if (result.data.session) {
-          setNotice({ kind: 'bad', text: 'The mobile number must be verified by SMS before it can be linked. Enable phone confirmation in Supabase Auth settings.' });
-        } else {
-          setMemberSignupPhone(normalizedPhone);
-          setMemberSignupOtp('');
-          setRecoveryStep('member-signup-otp');
-          setNotice({ kind: 'good', text: 'We sent a verification code to your mobile. Enter it to finish creating your GymOS account.' });
+          return;
         }
+        if (!result.data.session || !result.data.user) {
+          setNotice({ kind: 'bad', text: 'Phone confirmation is still enabled in Supabase. Disable phone confirmation in Authentication → Sign In / Providers → Phone, then try registering again.' });
+          return;
+        }
+        const { error: requestError } = await supabase.from('member_account_requests').insert({
+          organization_id: '10000000-0000-4000-8000-000000000001',
+          user_id: result.data.user.id,
+          phone_normalized: normalizedPhone,
+          status: 'pending',
+        });
+        if (requestError) {
+          await supabase.auth.signOut({ scope: 'local' });
+          setNotice({ kind: 'bad', text: requestError.message });
+          return;
+        }
+        setNotice({ kind: 'good', text: 'Account created. Your request is waiting for gym admin approval. You cannot access member information until it is approved.' });
         return;
       }
       const result = authMode === 'login'
@@ -617,7 +643,7 @@ export default function Dashboard() {
   if (!session) return <main className="center"><form className="auth-card" onSubmit={signIn}>
     <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p>
     <h1>{authMode === 'login' ? 'Welcome back' : authMode === 'member-signup' ? 'Create your member account' : 'Create a staff login'}</h1>
-    <p className="muted">{authMode === 'member-signup' ? 'Use the mobile number saved by your gym. Verify it by SMS and GymOS will connect your membership automatically.' : authMode === 'signup' ? 'Create an account using your mobile number. A gym owner can then assign your staff role.' : 'Sign in using your mobile number and password.'}</p>
+    <p className="muted">{authMode === 'member-signup' ? 'Create an account using your mobile number and password. No SMS verification is required; gym staff must approve your request before you can access your membership.' : authMode === 'signup' ? 'Create an account using your mobile number. A gym owner can then assign your staff role.' : 'Sign in using your mobile number and password.'}</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     {recoveryStep === 'member-signup-otp' ? <>
       <p className="muted">Enter the verification code sent to {memberSignupPhone}.</p>
@@ -629,7 +655,7 @@ export default function Dashboard() {
         <input type="tel" inputMode="tel" autoComplete="tel" required value={phone} onChange={e => setPhone(e.target.value)} placeholder="+2010XXXXXXXX" />
       </label>
       <label>Password<input type="password" minLength={authMode === 'member-signup' ? 10 : authMode === 'login' ? 1 : 8} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} required value={password} onChange={e => setPassword(e.target.value)} /></label>
-      <button type="submit" className="button primary" disabled={busy} aria-disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : authMode === 'member-signup' ? 'Send verification code' : 'Create staff account'}</button>
+      <button type="submit" className="button primary" disabled={busy} aria-disabled={busy}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : authMode === 'member-signup' ? 'Create account — request approval' : 'Create staff account'}</button>
       {authMode === 'login' && <button type="button" className="text-button" disabled={busy} onClick={() => void startPasswordRecovery()}>Forgot password?</button>}
       {authMode === 'login' ? <>
         <button type="button" className="text-button" onClick={() => { setAuthMode('member-signup'); setRecoveryStep('idle'); setNotice(null); setPassword(''); }}>New gym member? Create account with mobile</button>
@@ -650,6 +676,7 @@ export default function Dashboard() {
   if (adminAccess === 'checking') return <main className="center"><section className="auth-card"><h1>Checking admin access</h1><p className="muted">GymOS verifies your owner role before loading private gym records.</p></section></main>;
   if (adminAccess !== 'owner') return <main className="center"><section className="auth-card"><h1>Admin access only</h1><p className="muted">This dashboard is restricted to active gym owners. Sign in with an owner account or ask the current owner to grant access.</p><button className="button secondary" onClick={signOut}>Sign out</button></section></main>;
 
+  const pendingAccountPanel = accountRequests.length ? <section className="panel table-panel" style={{ marginBottom: 18 }}><div className="panel-heading"><div><h2>Pending account approvals ({accountRequests.length})</h2><p>Approve only after confirming the person's identity and gym membership.</p></div><button className="button secondary" disabled={busy} onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MOBILE NUMBER</th><th>REGISTERED</th><th>STATUS</th><th>REVIEW</th></tr></thead><tbody>{accountRequests.map(request => <tr key={request.id}><td>{request.phone_normalized}</td><td>{new Date(request.created_at).toLocaleString()}</td><td><span className="status pending">Pending</span></td><td><button className="text-button" disabled={busy} onClick={() => void reviewMemberAccount(request, 'approve')}>Approve</button><button className="text-button" disabled={busy} onClick={() => void reviewMemberAccount(request, 'reject')}>Reject</button></td></tr>)}</tbody></table></div></section> : null;
   const visibleMembers = members.filter(m => `${m.first_name} ${m.last_name} ${m.member_number} ${m.phone ?? ''} ${m.external_member_id ?? ''}`.toLowerCase().includes(search.toLowerCase()));
   const activeCount = stats.activeMemberships;
   const nav = (id: typeof activePage, label: string, icon: string) => <a className={`nav-item ${activePage === id ? 'selected' : ''}`} href={`#${id}`} onClick={(event) => { event.preventDefault(); setActivePage(id); setMobileNavOpen(false); }}><span>{icon}</span><span>{label}</span>{id === 'members' && <b>{members.length}</b>}</a>;
@@ -663,7 +690,7 @@ export default function Dashboard() {
     {showForm && <section className="panel member-form"><div className="panel-heading"><div><h2>Add a member</h2><p>Create the GymOS record and attach a membership. Members link automatically after verifying the mobile number saved here.</p></div><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Close</button></div><form onSubmit={addMember} className="form-grid"><label>First name<input required maxLength={80} value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} /></label><label>Last name<input required maxLength={80} value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} /></label><label>Mobile number (required, international format)<input type="tel" inputMode="tel" autoComplete="tel" required value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+2010XXXXXXXX" /></label><label>GymOS member number (optional)<input maxLength={64} value={form.member_number} onChange={e => setForm({ ...form, member_number: e.target.value })} placeholder="Auto-generated if empty" /></label><label>External system member ID (optional)<input maxLength={120} value={form.external_member_id} onChange={e => setForm({ ...form, external_member_id: e.target.value })} placeholder="ID from your existing gym software" /></label><label>Membership plan<select required value={form.plan_id} onChange={e => setForm({ ...form, plan_id: e.target.value })}><option value="">Use first active plan</option>{plans.filter(plan => plan.is_active).map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency}</option>)}</select></label><button className="button primary" disabled={busy || !branches.length || !plans.length}>{busy ? 'Creating member…' : 'Create member'}</button></form></section>}
     {resetTarget && <div className="modal-backdrop"><section className="panel reset-modal"><div className="panel-heading"><div><h2>Reset member password</h2><p>{resetTarget.first_name} {resetTarget.last_name} · {resetTarget.member_number}</p></div><button type="button" className="button secondary" onClick={() => setResetTarget(null)}>Close</button></div><p className="muted">Set a temporary password. The member must replace it before they can enter the website.</p><form onSubmit={event => { event.preventDefault(); void resetMemberPassword(resetTarget, temporaryPassword); }} className="form-grid"><label style={{ gridColumn: '1 / -1' }}>Temporary password<input type="password" autoComplete="new-password" minLength={10} maxLength={72} required value={temporaryPassword} onChange={e => setTemporaryPassword(e.target.value)} placeholder="At least 10 characters" /></label><button className="button primary" disabled={busy || temporaryPassword.length < 10}>{busy ? 'Resetting…' : 'Set temporary password'}</button></form></section></div>}
     {activePage === 'overview' && <><div className="stats"><article className="panel stat"><span>Members</span><strong>{members.length}</strong><small>Database records visible to your role</small></article><article className="panel stat"><span>Active memberships</span><strong>{activeCount}</strong><small>Active on today’s date</small></article><article className="panel stat"><span>Total visits</span><strong>{stats.totalVisits}</strong><small>All recorded member check-ins</small></article><article className="panel stat"><span>Check-ins today</span><strong>{stats.todayCheckins}</strong><small>Attendance events recorded today</small></article><article className="panel stat"><span>Latest occupancy</span><strong>{liveOccupancy}</strong><small>{stats.occupancyUpdated ? `Feed updated ${new Date(stats.occupancyUpdated).toLocaleTimeString()}` : 'Awaiting the first occupancy snapshot'}</small></article></div><div className="overview-grid"><section className="panel table-panel"><div className="panel-heading"><div><h2>Recent attendance</h2><p>Latest records read from the database.</p></div><button className="button secondary" onClick={() => setActivePage('attendance')}>View all</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>BRANCH</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.slice(0,5).map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id.slice(0,8)}</td><td>{v.branches?.name ?? v.branch_id.slice(0,8)}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section><section className="panel table-panel"><div className="panel-heading"><div><h2>Upcoming classes</h2><p>Scheduled in your permitted organization.</p></div><button className="button secondary" onClick={() => setActivePage('classes')}>View all</button></div>{classes.slice(0,4).map(c=><div className="mini-row" key={c.id}><span><strong>{c.title}</strong><small>{new Date(c.starts_at).toLocaleString()}</small></span><b>{c.capacity} spots</b></div>)}{!classes.length&&<p className="empty">No upcoming classes.</p>}</section></div></>}
-    {activePage === 'members' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, mobile number or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>MOBILE NUMBER</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{m.phone || '—'}</td><td><span className="muted">Automatic account linking</span><button className="text-button" disabled={busy} onClick={() => void updateMemberPhone(m)}>{m.phone ? 'Update mobile' : 'Add mobile number'}</button><button className="text-button" disabled={busy} onClick={() => { setResetTarget(m); setTemporaryPassword(''); }}>Set temporary password</button><button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section>}
+    {activePage === 'members' && <>{pendingAccountPanel}<section className="panel table-panel"><div className="panel-heading"><div><h2>Members</h2><p>Search the member records you are allowed to view.</p></div><button className="button secondary" onClick={() => void refresh()}>{busy ? 'Refreshing…' : 'Refresh'}</button></div><label className="search">⌕ <input placeholder="Search name, mobile number or member number" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>MEMBER NUMBER</th><th>GYMOS ID</th><th>EXTERNAL ID</th><th>STATUS</th><th>MOBILE NUMBER</th><th>MEMBER ACTIONS</th></tr></thead><tbody>{visibleMembers.map(m => <tr key={m.id}><td>{m.first_name} {m.last_name}</td><td>{m.member_number}</td><td title={m.id}><code>{m.id.slice(0, 8)}…</code></td><td>{m.external_member_id || '—'}</td><td><span className={`status ${m.status}`}>{m.status}</span></td><td>{m.phone || '—'}</td><td><span className="muted">Automatic account linking</span><button className="text-button" disabled={busy} onClick={() => void updateMemberPhone(m)}>{m.phone ? 'Update mobile' : 'Add mobile number'}</button><button className="text-button" disabled={busy} onClick={() => { setResetTarget(m); setTemporaryPassword(''); }}>Set temporary password</button><button className="text-button" disabled={busy || m.status !== 'active'} onClick={() => void recordManualCheckIn(m)}>Manual check-in</button>{m.status === 'active' ? <><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'disable')}>Disable</button><button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, 'block')}>Block</button></> : <button className="text-button" disabled={busy} onClick={() => void manageMemberAccess(m, m.status === 'suspended' ? 'unblock' : 'enable')}>Restore</button>}</td></tr>)}{!visibleMembers.length && <tr><td colSpan={7} className="empty">{busy ? 'Loading members…' : 'No member records yet. Add one to begin.'}</td></tr>}</tbody></table></div></section></>}
     {activePage === 'attendance' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Attendance</h2><p>Database feed. QR scans are one-time and validated server-side.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER ID</th><th>BRANCH ID</th><th>EVENT</th><th>SOURCE</th><th>TIME</th></tr></thead><tbody>{visits.map(v=><tr key={v.id}><td>{v.members ? `${v.members.first_name} ${v.members.last_name} · ${v.members.member_number}` : v.member_id}</td><td>{v.branches?.name ?? v.branch_id}</td><td>{v.event_type}</td><td>{v.source}</td><td>{new Date(v.occurred_at).toLocaleString()}</td></tr>)}{!visits.length&&<tr><td colSpan={5} className="empty">No attendance events yet.</td></tr>}</tbody></table></div></section>}
     {activePage === 'invitations' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Guest invitations</h2><p>Upcoming guests registered by members, subject to each gym’s invitation setting.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>GUEST</th><th>CONTACT</th><th>MEMBER HOST</th><th>VISIT DATE</th><th>STATUS</th></tr></thead><tbody>{invitations.map(invite=><tr key={invite.id}><td>{invite.guest_name}</td><td>{invite.guest_phone ?? '—'}</td><td>{invite.members ? `${invite.members.first_name} ${invite.members.last_name} · ${invite.members.member_number}` : 'Member'}</td><td>{new Date(`${invite.visit_on}T12:00:00`).toLocaleDateString()}</td><td>{invite.status}</td></tr>)}{!invitations.length&&<tr><td colSpan={5} className="empty">No upcoming guest invitations.</td></tr>}</tbody></table></div></section>}
     {activePage === 'feedback' && <section className="panel table-panel"><div className="panel-heading"><div><h2>Member feedback</h2><p>Ratings and comments submitted in the member app.</p></div><button className="button secondary" onClick={() => void refresh()}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>MEMBER</th><th>TOPIC</th><th>RATING</th><th>COMMENT</th><th>RECEIVED</th><th>STATUS</th></tr></thead><tbody>{feedbackRows.map(row=><tr key={row.id}><td>{row.members ? `${row.members.first_name} ${row.members.last_name} · ${row.members.member_number}` : 'Member'}</td><td>{row.category}</td><td>{'★'.repeat(row.rating)}</td><td>{row.message}</td><td>{new Date(row.created_at).toLocaleString()}</td><td><select aria-label="Feedback status" value={row.status} onChange={e => void updateFeedbackStatus(row,e.target.value)}><option value="new">New</option><option value="reviewed">Reviewed</option><option value="closed">Closed</option></select></td></tr>)}{!feedbackRows.length&&<tr><td colSpan={6} className="empty">No member feedback received yet.</td></tr>}</tbody></table></div></section>}
