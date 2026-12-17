@@ -11,9 +11,17 @@ Deno.serve(async (req) => {
   const { data, error } = await caller.auth.getUser();
   if (error || !data.user) return reply(401, { error: 'AUTH_REQUIRED' });
   const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
-  const metadata = data.user.app_metadata ?? {};
+  const { data: currentUser, error: currentError } = await admin.auth.admin.getUserById(data.user.id);
+  if (currentError || !currentUser.user) return reply(404, { error: 'AUTH_USER_NOT_FOUND' });
+  const metadata = currentUser.user.app_metadata ?? {};
   if (metadata.force_password_change !== true) return reply(200, { completed: true });
-  const { error: updateError } = await admin.auth.admin.updateUserById(data.user.id, { app_metadata: { ...metadata, force_password_change: false } });
+  const requiredAfter = Date.parse(String(metadata.force_password_change_after ?? ''));
+  const passwordUpdatedAt = Date.parse(currentUser.user.updated_at ?? '');
+  if (!Number.isFinite(requiredAfter) || !Number.isFinite(passwordUpdatedAt) || passwordUpdatedAt <= requiredAfter) {
+    return reply(409, { error: 'PASSWORD_CHANGE_NOT_CONFIRMED', message: 'Save a new password before continuing.' });
+  }
+  const { force_password_change_after: _marker, ...remainingMetadata } = metadata;
+  const { error: updateError } = await admin.auth.admin.updateUserById(data.user.id, { app_metadata: { ...remainingMetadata, force_password_change: false } });
   if (updateError) return reply(500, { error: 'PASSWORD_CHANGE_FLAG_UPDATE_FAILED' });
   return reply(200, { completed: true });
 });
