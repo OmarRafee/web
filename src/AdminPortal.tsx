@@ -356,8 +356,8 @@ export default function Dashboard() {
     if (!supabase) return;
     const entered = window.prompt('Set the login mobile number for ' + member.first_name + ' ' + member.last_name + '. Use international E.164 format (for example +2010XXXXXXXX):', member.phone || '+20');
     if (entered === null) return;
-    const phone = entered.trim().replace(/[\\s()-]/g, '');
-    if (!/^\\+[1-9]\\d{7,14}$/.test(phone)) {
+    const phone = entered.trim().replace(/[\s()-]/g, '');
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
       setNotice({ kind: 'bad', text: 'Enter a valid international mobile number, for example +2010XXXXXXXX.' });
       return;
     }
