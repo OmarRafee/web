@@ -29,7 +29,7 @@ export default function Dashboard() {
   const [classTypes, setClassTypes] = useState<ClassType[]>([]);
   const [trainers, setTrainers] = useState<Trainer[]>([]);
   const [stats, setStats] = useState({ activeMemberships: 0, todayCheckins: 0, totalVisits: 0, inside: null as number | null, capacity: null as number | null, occupancyUpdated: '' });
-  const [activePage, setActivePage] = useState<'overview' | 'members' | 'attendance' | 'classes' | 'inbody' | 'invitations' | 'feedback' | 'settings' | 'operations' | 'coaches'>('overview');
+  const [activePage, setActivePage] = useState<'overview' | 'members' | 'attendance' | 'classes' | 'inbody' | 'invitations' | 'feedback' | 'entry' | 'capacity' | 'member-settings' | 'plans' | 'admins' | 'operations' | 'coaches'>('overview');
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -44,6 +44,8 @@ export default function Dashboard() {
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [isSignup, setIsSignup] = useState(false);
+  const [signupFirstName, setSignupFirstName] = useState('');
+  const [signupLastName, setSignupLastName] = useState('');
   const [resetTarget, setResetTarget] = useState<Member | null>(null);
   const [subscriptionTarget, setSubscriptionTarget] = useState<Member | null>(null);
   const [subscriptionForm, setSubscriptionForm] = useState({ plan_id: '', starts_on: new Date().toISOString().slice(0, 10), payment_method: 'cash', payment_status: 'paid' as 'paid' | 'pending' });
@@ -76,11 +78,17 @@ export default function Dashboard() {
   }, [session]);
 
   useEffect(() => {
-    if (!session || adminAccess !== 'owner') return;
+    if (!session || adminAccess !== 'owner' || !supabase) return;
     void refresh();
-    const timer = setInterval(() => void refresh(), 60_000);
-    return () => clearInterval(timer);
-  }, [session, adminAccess]);
+    const channel = supabase.channel('gymos-admin-attendance-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_events' }, () => { void refresh(); })
+      .subscribe();
+    const fallback = window.setInterval(() => void refresh(), 30_000);
+    return () => {
+      window.clearInterval(fallback);
+      void supabase.removeChannel(channel);
+    };
+  }, [session?.user.id, adminAccess]);
 
   async function refresh() {
     if (!supabase) return;
@@ -396,6 +404,14 @@ export default function Dashboard() {
     try {
       if (isSignup) {
         const normalizedPhone = normalizeEgyptianPhone(phone);
+        if (!signupFirstName.trim() || !signupLastName.trim()) {
+          setNotice({ kind: 'bad', text: 'Enter your first and last name to create your member account.' });
+          return;
+        }
+        if (signupFirstName.trim().length > 80 || signupLastName.trim().length > 80) {
+          setNotice({ kind: 'bad', text: 'Names must be 80 characters or fewer.' });
+          return;
+        }
         if (!/^\+201[0125]\d{8}$/.test(normalizedPhone)) {
           setNotice({ kind: 'bad', text: 'Enter a valid Egyptian mobile number, e.g. 01012345678.' });
           return;
@@ -404,7 +420,7 @@ export default function Dashboard() {
           setNotice({ kind: 'bad', text: 'Use a password between 8 and 72 characters.' });
           return;
         }
-        const created = await supabase.functions.invoke('member-self-signup', { body: { phone: normalizedPhone, password } });
+        const created = await supabase.functions.invoke('member-self-signup', { body: { phone: normalizedPhone, password, first_name: signupFirstName.trim(), last_name: signupLastName.trim() } });
         if (created.error || created.data?.error) {
           let detail = created.data?.message || created.data?.error;
           if (!detail && created.error) {
@@ -419,6 +435,8 @@ export default function Dashboard() {
           setNotice({ kind: 'good', text: 'Your account request was created. Gym staff must approve it before you can sign in.' });
           setIsSignup(false);
           setPassword('');
+          setSignupFirstName('');
+          setSignupLastName('');
         }
         return;
       }
@@ -871,6 +889,10 @@ export default function Dashboard() {
     <h1>Welcome back</h1>
     <p className="muted">{isSignup ? 'Create an account with your Egyptian mobile number. Gym staff must approve it; if your member record is not created yet, staff will add it before approval. No SMS code is sent.' : 'Sign in with your mobile number and password. The existing admin email also works.'}</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
+    {isSignup && <>
+      <label>First name<input type="text" autoComplete="given-name" maxLength={80} required value={signupFirstName} onChange={e => setSignupFirstName(e.target.value)} /></label>
+      <label>Last name<input type="text" autoComplete="family-name" maxLength={80} required value={signupLastName} onChange={e => setSignupLastName(e.target.value)} /></label>
+    </>}
     <label>{isSignup ? 'Mobile number' : 'Mobile number or admin email'}
       <input type="text" inputMode={isSignup ? 'tel' : 'text'} autoComplete="username" required value={phone} onChange={e => setPhone(e.target.value)} placeholder={isSignup ? '010XXXXXXXX' : '010XXXXXXXX or admin email'} />
     </label>
@@ -891,7 +913,7 @@ export default function Dashboard() {
     ? `${Math.max(0, Math.min(100, Math.round((stats.inside / stats.capacity) * 100)))}%`
     : 'No capacity data';
   return <main className="layout">
-    {mobileNavOpen && <button type="button" aria-label="Close navigation" className="mobile-nav-scrim" onClick={() => setMobileNavOpen(false)} />}<aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('coaches','Coaches','♟')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}{nav('settings','Check-in options','⚙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
+    {mobileNavOpen && <button type="button" aria-label="Close navigation" className="mobile-nav-scrim" onClick={() => setMobileNavOpen(false)} />}<aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('coaches','Coaches','♟')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}<p className="nav-title">SETTINGS</p>{nav('entry','Entry settings','▣')}{nav('capacity','Branch capacity','▤')}{nav('member-settings','Member app','⚙')}{nav('plans','Membership plans','▧')}{nav('admins','Admin access','♙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
     <section className="main"><header className="topbar"><button type="button" className="mobile-menu-button" aria-label="Open navigation" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}>{mobileNavOpen ? '×' : '☰'}</button><span>Workspace <b>/</b> Overview</span><span className="profile">{displayEgyptianPhone(session.user.phone) === '—' ? 'Gym administrator' : displayEgyptianPhone(session.user.phone)}</span></header><div className="content"><div className="heading"><div><p className="eyebrow">YOUR GYM, AT A GLANCE</p><h1>Good day 👋</h1><p className="muted">A clear view of your members and daily operations.</p></div><button className="button primary" onClick={() => { setNotice(null); setShowForm(!showForm); }}>＋ Add member</button></div>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     {showForm && <section className="panel member-form"><div className="panel-heading"><div><h2>Add a member</h2><p>Create the member and set their password now. You can assign a subscription now or add one later from the Members page. Use Egyptian mobile numbers starting with 01.</p></div><button type="button" className="button secondary" onClick={() => setShowForm(false)}>Close</button></div><form onSubmit={addMember} className="form-grid"><label>First name<input required maxLength={80} value={form.first_name} onChange={e => setForm({ ...form, first_name: e.target.value })} /></label><label>Last name<input required maxLength={80} value={form.last_name} onChange={e => setForm({ ...form, last_name: e.target.value })} /></label><label>Mobile number<input type="tel" inputMode="tel" autoComplete="tel" required value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="01012345678" /></label><label>Initial password<input type="password" autoComplete="new-password" minLength={8} maxLength={72} required value={form.initial_password} onChange={e => setForm({ ...form, initial_password: e.target.value })} placeholder="Set the member's login password" /></label><label>GymOS member number (optional)<input maxLength={64} value={form.member_number} onChange={e => setForm({ ...form, member_number: e.target.value })} placeholder="Auto-generated if empty" /></label><label>External system member ID (optional)<input maxLength={120} value={form.external_member_id} onChange={e => setForm({ ...form, external_member_id: e.target.value })} placeholder="ID from your existing gym software" /></label><label>Membership plan<select value={form.plan_id} onChange={e => setForm({ ...form, plan_id: e.target.value })}><option value="">{plans.some(plan => plan.is_active) ? 'Use first active plan' : 'No subscription yet — add one later'}</option>{plans.filter(plan => plan.is_active).map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {(plan.price_minor / 100).toFixed(2)} {plan.currency}</option>)}</select></label><button className="button primary" disabled={busy || !branches.length}>{busy ? 'Creating member…' : 'Create member'}</button></form></section>}
@@ -946,30 +968,26 @@ export default function Dashboard() {
       </section>
       <section className="panel table-panel"><h2>How results reach members</h2><p>Manual entry is saved as a manual scan. CSV uploads are labeled as device/system imports. Members only see results when the measurement is marked visible. The website does not claim a device is connected until its actual integration is configured and tested.</p><p className="muted">Existing records and the mobile app's InBody screen remain unchanged.</p></section>
     </div>}
-    {activePage === 'settings' && <div className="settings-grid">
-      <section className="panel table-panel"><h2>Gym entry pass</h2><p>Select the system your gym actually uses. QR is supported in Expo Go; NFC requires compatible hardware and a native iOS build.</p>
+{activePage === 'entry' && <div className="settings-grid"><section className="panel table-panel"><h2>Gym entry pass</h2><p>Select the system your gym actually uses. QR is supported in Expo Go; NFC requires compatible hardware and a native iOS build.</p>
         <label>Member pass mode<select value={passMode} onChange={e => setPassMode(e.target.value as 'qr' | 'nfc' | 'both')}><option value="qr">QR code</option><option value="nfc">NFC</option><option value="both">QR and NFC</option></select></label>
         <div className="mini-row"><span><strong>Staff check-in</strong><small>Manual fallback is available for authorized staff.</small></span><b>Ready</b></div>
-      </section>
-      <section className="panel table-panel"><h2>Guest invitations</h2><p>Members can register guests only when this gym setting is enabled.</p>
+      </section></div>}
+    {activePage === 'member-settings' && <div className="settings-grid"><section className="panel table-panel"><h2>Guest invitations</h2><p>Members can register guests only when this gym setting is enabled.</p>
         <form onSubmit={saveGuestSettings} className="form-grid"><label className="check-label"><input type="checkbox" checked={guestInvitesEnabled} onChange={e => setGuestInvitesEnabled(e.target.checked)} /> Allow member guest invitations</label><label>Maximum guests per member per day<input type="number" min="1" max="20" value={guestInviteLimit} onChange={e => setGuestInviteLimit(Number(e.target.value))} /></label><button className="button primary" disabled={busy || !branches.length}>{busy ? 'Saving…' : 'Save gym settings'}</button></form>
-      </section>
-      <section className="panel table-panel"><h2>Branch capacity</h2><p>Member occupancy is calculated against each location’s configured capacity.</p>
-        {branches.map(branch => <div className="mini-row" key={branch.id}><span><strong>{branch.name}</strong><small>Maximum people inside</small></span><label>Capacity<input aria-label={`${branch.name} capacity`} type="number" min="1" max="10000" value={branch.capacity ?? ''} onChange={e => setBranches(rows => rows.map(row => row.id === branch.id ? { ...row, capacity: Number(e.target.value) || null } : row))} /></label><button className="button secondary" disabled={busy || !branch.capacity} onClick={() => branch.capacity && void saveBranchCapacity(branch, branch.capacity)}>Save</button></div>)}
-      </section>
-      <section className="panel table-panel"><h2>Gym announcement</h2><p>Publish an update that appears in the member app for this gym.</p>
+      </section><section className="panel table-panel"><h2>Gym announcement</h2><p>Publish an update that appears in the member app for this gym.</p>
         <form onSubmit={publishAnnouncement} className="form-grid"><label>Title<input required maxLength={120} value={announcement.title} onChange={e => setAnnouncement({ ...announcement, title: e.target.value })} /></label><label>Message<textarea required maxLength={4000} rows={4} value={announcement.body} onChange={e => setAnnouncement({ ...announcement, body: e.target.value })} /></label><label>Show for<select value={announcementHours} onChange={e => setAnnouncementHours(Number(e.target.value))}><option value={1}>1 hour</option><option value={6}>6 hours</option><option value={12}>12 hours</option><option value={24}>1 day</option><option value={72}>3 days</option><option value={168}>7 days</option><option value={720}>30 days</option></select></label><button className="button primary" disabled={busy || !branches.length}>{busy ? 'Publishing…' : 'Publish announcement'}</button></form>
-      </section>
-      <section className="panel table-panel"><h2>Membership plans</h2><p>Create and manage subscription prices, duration, guest passes and freeze days. Guest allowances are per membership period.</p>
+      </section></div>}
+    {activePage === 'capacity' && <div className="settings-grid"><section className="panel table-panel"><h2>Branch capacity</h2><p>Member occupancy is calculated against each location’s configured capacity.</p>
+        {branches.map(branch => <div className="mini-row" key={branch.id}><span><strong>{branch.name}</strong><small>Maximum people inside</small></span><label>Capacity<input aria-label={`${branch.name} capacity`} type="number" min="1" max="10000" value={branch.capacity ?? ''} onChange={e => setBranches(rows => rows.map(row => row.id === branch.id ? { ...row, capacity: Number(e.target.value) || null } : row))} /></label><button className="button secondary" disabled={busy || !branch.capacity} onClick={() => branch.capacity && void saveBranchCapacity(branch, branch.capacity)}>Save</button></div>)}
+      </section></div>}
+    {activePage === 'plans' && <div className="settings-grid"><section className="panel table-panel"><h2>Membership plans</h2><p>Create and manage subscription prices, duration, guest passes and freeze days. Guest allowances are per membership period.</p>
         {plans.map(plan => <div className="mini-row" key={plan.id}><span><strong>{plan.name}</strong><small>{plan.description || 'No description'}</small></span><label>Price (EGP)<input aria-label={`${plan.name} price`} type="number" min="0" step="1" value={plan.price_minor / 100} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, price_minor: Math.max(0, Math.round(Number(e.target.value || 0) * 100)) } : row))} /></label><label>Duration (days)<input aria-label={`${plan.name} duration in days`} type="number" min="1" max="3650" step="1" value={plan.duration_days} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, duration_days: Math.max(1, Number(e.target.value || 1)) } : row))} /></label><label>Guests / period<input aria-label={`${plan.name} guest passes`} type="number" min="0" max="100" step="1" value={plan.guest_passes_per_period} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, guest_passes_per_period: Math.max(0, Number(e.target.value || 0)) } : row))} /></label><label>Freeze days<input aria-label={`${plan.name} freeze days`} type="number" min="0" max="365" step="1" value={plan.freeze_days_per_period} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, freeze_days_per_period: Math.max(0, Number(e.target.value || 0)) } : row))} /></label><label className="check-label"><input type="checkbox" checked={plan.is_active} onChange={e => setPlans(rows => rows.map(row => row.id === plan.id ? { ...row, is_active: e.target.checked } : row))} /> Active</label><button className="button secondary" disabled={busy} onClick={() => void savePlan(plan)}>Save</button></div>)}
         <form onSubmit={createPlan} className="form-grid"><h3>Create subscription plan</h3><label>Plan name<input required maxLength={100} value={newPlan.name} onChange={e => setNewPlan(v => ({ ...v, name: e.target.value }))} /></label><label>Description<input maxLength={240} value={newPlan.description} onChange={e => setNewPlan(v => ({ ...v, description: e.target.value }))} /></label><label>Price (EGP)<input type="number" min="0" step="1" required value={newPlan.price} onChange={e => setNewPlan(v => ({ ...v, price: Math.max(0, Number(e.target.value || 0)) }))} /></label><label>Duration (days)<input type="number" min="1" max="3650" required value={newPlan.duration_days} onChange={e => setNewPlan(v => ({ ...v, duration_days: Math.max(1, Number(e.target.value || 1)) }))} /></label><label>Guests per period<input type="number" min="0" max="100" required value={newPlan.guest_passes_per_period} onChange={e => setNewPlan(v => ({ ...v, guest_passes_per_period: Math.max(0, Number(e.target.value || 0)) }))} /></label><label>Freeze days per period<input type="number" min="0" max="365" required value={newPlan.freeze_days_per_period} onChange={e => setNewPlan(v => ({ ...v, freeze_days_per_period: Math.max(0, Number(e.target.value || 0)) }))} /></label><button className="button primary" disabled={busy || !branches.length}>{busy ? 'Saving…' : 'Create plan'}</button></form>
-      </section>
-      <section className="panel table-panel"><h2>Admin accounts</h2><p>Create a phone-and-password owner login. This action is available only after signing in with the current owner account.</p>
+      </section></div>}
+    {activePage === 'admins' && <div className="settings-grid"><section className="panel table-panel"><h2>Admin accounts</h2><p>Create a phone-and-password owner login. This action is available only after signing in with the current owner account.</p>
         <form onSubmit={createOwnerPhoneLogin} className="form-grid"><label>New owner mobile number<input type="tel" inputMode="tel" autoComplete="tel" required value={newAdminPhone} onChange={e => setNewAdminPhone(e.target.value)} placeholder="01060166400" /></label><label>New owner password<input type="password" autoComplete="new-password" minLength={8} maxLength={72} required value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)} placeholder="At least 8 characters" /></label><button className="button primary" disabled={busy}>{busy ? 'Creating…' : 'Create owner phone login'}</button></form>
         <form onSubmit={grantAdmin} className="form-grid"><label>Existing GymOS account mobile number<input type="tel" inputMode="tel" autoComplete="tel" required value={newAdminPhone} onChange={e => setNewAdminPhone(e.target.value)} placeholder="+2010XXXXXXXX" /></label><button className="button secondary" disabled={busy}>{busy ? 'Updating…' : 'Grant owner access to existing account'}</button></form>
-      </section>
-      <section className="panel table-panel"><h2>Current pilot data</h2><p>All displayed metrics are fetched from Supabase. Seed records are synthetic.</p><div className="mini-row"><span><strong>Supabase project</strong><small>GymOS · Frankfurt</small></span><b>Connected</b></div><div className="mini-row"><span><strong>Branch</strong><small>{branches[0]?.name ?? 'No branch in your scope'}</small></span><b>{branches.length}</b></div></section>
-    </div>}
+      </section><section className="panel table-panel"><h2>Current pilot data</h2><p>All displayed metrics are fetched from Supabase. Seed records are synthetic.</p><div className="mini-row"><span><strong>Supabase project</strong><small>GymOS · Frankfurt</small></span><b>Connected</b></div><div className="mini-row"><span><strong>Branch</strong><small>{branches[0]?.name ?? 'No branch in your scope'}</small></span><b>{branches.length}</b></div></section></div>}
     {activePage === 'operations' && <OperationsPortal branches={branches} members={members} trainers={trainers} plans={plans} userId={session.user.id} />}
     <p className="disclaimer">Dashboard access is enforced by Supabase Auth and row-level security. Counts are live database queries; seeded rows are synthetic examples, not real gym activity.</p>
     </div></section>
