@@ -183,11 +183,22 @@ export default function Dashboard() {
       organization_id: branches[0].organization_id,
       allow_guest_invitations: guestInvitesEnabled,
       max_guest_invites_per_day: guestInviteLimit,
-      member_pass_mode: passMode,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'organization_id' });
     setBusy(false);
     setNotice(error ? { kind: 'bad', text: error.message } : { kind: 'good', text: 'Member guest invitation settings saved.' });
+  }
+
+  async function saveEntrySettings() {
+    if (!supabase || !branches[0]) return;
+    setBusy(true);
+    const { error } = await supabase.from('member_app_features').upsert({
+      organization_id: branches[0].organization_id,
+      member_pass_mode: passMode,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'organization_id' });
+    setBusy(false);
+    setNotice(error ? { kind: 'bad', text: error.message } : { kind: 'good', text: 'Entry settings saved.' });
   }
 
   async function grantAdmin(event: FormEvent) {
@@ -971,6 +982,7 @@ export default function Dashboard() {
 {activePage === 'entry' && <div className="settings-grid"><section className="panel table-panel"><h2>Gym entry pass</h2><p>Select the system your gym actually uses. QR is supported in Expo Go; NFC requires compatible hardware and a native iOS build.</p>
         <label>Member pass mode<select value={passMode} onChange={e => setPassMode(e.target.value as 'qr' | 'nfc' | 'both')}><option value="qr">QR code</option><option value="nfc">NFC</option><option value="both">QR and NFC</option></select></label>
         <div className="mini-row"><span><strong>Staff check-in</strong><small>Manual fallback is available for authorized staff.</small></span><b>Ready</b></div>
+        <button className="button primary" disabled={busy || !branches.length} onClick={() => void saveEntrySettings()}>{busy ? 'Saving…' : 'Save entry settings'}</button>
       </section></div>}
     {activePage === 'member-settings' && <div className="settings-grid"><section className="panel table-panel"><h2>Guest invitations</h2><p>Members can register guests only when this gym setting is enabled.</p>
         <form onSubmit={saveGuestSettings} className="form-grid"><label className="check-label"><input type="checkbox" checked={guestInvitesEnabled} onChange={e => setGuestInvitesEnabled(e.target.checked)} /> Allow member guest invitations</label><label>Maximum guests per member per day<input type="number" min="1" max="20" value={guestInviteLimit} onChange={e => setGuestInviteLimit(Number(e.target.value))} /></label><button className="button primary" disabled={busy || !branches.length}>{busy ? 'Saving…' : 'Save gym settings'}</button></form>
