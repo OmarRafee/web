@@ -174,6 +174,8 @@ Deno.serve(async (req: Request) => {
     user_id: created.user.id,
     member_id: member?.id ?? null,
     phone_normalized: normalized,
+    first_name: firstName,
+    last_name: lastName,
     status: "pending",
   });
 
