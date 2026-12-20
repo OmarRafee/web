@@ -26,10 +26,10 @@ export default function MemberPortal({session,adminPreview=false}:{session:Sessi
   if(!member?.home_branch_id)return;
   const branchId=member.home_branch_id;
   const channel=supabase.channel('gymos-member-occupancy-'+branchId)
-   .on('postgres_changes',{event:'*',schema:'public',table:'attendance_events',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
-   .on('postgres_changes',{event:'*',schema:'public',table:'occupancy_snapshots',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
+   .on('postgres_changes',{event:'*',schema:'public',table:'attendance_events',filter:'branch_id=eq.'+branchId},()=>{void refreshLiveAttendance();})
+   .on('postgres_changes',{event:'*',schema:'public',table:'occupancy_snapshots',filter:'branch_id=eq.'+branchId},()=>{void refreshLiveAttendance();})
    .subscribe();
-  const fallback=window.setInterval(()=>{void refreshOccupancy();},30000);
+  const fallback=window.setInterval(()=>{void refreshLiveAttendance();},30000);
   return()=>{window.clearInterval(fallback);void supabase.removeChannel(channel);};
  },[member?.home_branch_id]);
  useEffect(()=>{
@@ -38,7 +38,7 @@ export default function MemberPortal({session,adminPreview=false}:{session:Sessi
   void generatePass();
  },[page,member?.id,member?.status,portalDataReady,attendance[0]?.id]);
  useEffect(()=>{if(!passExpiresAt)return;const timer=window.setInterval(()=>setPassSecondsLeft(Math.max(0,Math.ceil((passExpiresAt-Date.now())/1000))),500);return()=>window.clearInterval(timer);},[passExpiresAt]);
- async function refreshOccupancy(){
+ async function refreshLiveAttendance(){
   if(!member?.home_branch_id)return;
   const {data,error}=await supabase.rpc('get_branch_occupancy',{p_branch_id:member.home_branch_id});
   if(!error)setOccupancy((data||[])[0]||null);
