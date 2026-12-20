@@ -40,8 +40,12 @@ export default function MemberPortal({session,adminPreview=false}:{session:Sessi
  useEffect(()=>{if(!passExpiresAt)return;const timer=window.setInterval(()=>setPassSecondsLeft(Math.max(0,Math.ceil((passExpiresAt-Date.now())/1000))),500);return()=>window.clearInterval(timer);},[passExpiresAt]);
  async function refreshLiveAttendance(){
   if(!member?.home_branch_id)return;
-  const {data,error}=await supabase.rpc('get_branch_occupancy',{p_branch_id:member.home_branch_id});
-  if(!error)setOccupancy((data||[])[0]||null);
+  const [attendanceResult,occupancyResult]=await Promise.all([
+   supabase.from('attendance_events').select('id,event_type,occurred_at,source').eq('member_id',member.id).order('occurred_at',{ascending:false}).limit(150),
+   supabase.rpc('get_branch_occupancy',{p_branch_id:member.home_branch_id})
+  ]);
+  if(!attendanceResult.error)setAttendance(attendanceResult.data||[]);
+  if(!occupancyResult.error)setOccupancy((occupancyResult.data||[])[0]||null);
  }
  async function load(){
   setPortalDataReady(false);
