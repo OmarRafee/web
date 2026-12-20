@@ -96,6 +96,6 @@ export default function App() {
   if(access==='checking')return <div className="center"><div className="auth-card">Loading your GymOS workspace…</div></div>;
   if(access==='member'||access==='unlinked')return <MemberPortal session={session}/>;
   if((access==='staff'||access==='both') && choice==='staff')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><AdminPortal/></>;
-  if((access==='staff'||access==='both') && choice==='member')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><MemberPortal session={session}/></>;
+  if((access==='staff'||access==='both') && choice==='member')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><MemberPortal session={session} adminPreview={access==='staff'}/></>;
   if(access==='staff'||access==='both')return <div className="portal-choice"><div className="portal-choice-card"><div className="brand-mark">G</div><p className="eyebrow">GYMOS WORKSPACE</p><h1>Choose your workspace</h1><p className="muted">Open gym management or your personal member experience.</p><button className="button primary" onClick={()=>setChoice('staff')}>Gym management</button><button className="button secondary" onClick={()=>setChoice('member')}>Member experience</button><button className="text-button" onClick={()=>void signOut()}>Sign out</button></div></div>;
 }
