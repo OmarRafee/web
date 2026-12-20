@@ -1,6 +1,10 @@
 -- Automatically check members out after 90 minutes and keep occupancy current.
 CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
 
+ALTER TABLE public.member_account_requests
+  ADD COLUMN IF NOT EXISTS first_name text,
+  ADD COLUMN IF NOT EXISTS last_name text;
+
 ALTER TABLE public.attendance_events
   DROP CONSTRAINT IF EXISTS attendance_events_source_check;
 ALTER TABLE public.attendance_events
