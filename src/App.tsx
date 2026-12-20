@@ -54,7 +54,6 @@ export default function App() {
   const [session,setSession]=useState<Session|null>(null);
   const [access,setAccess]=useState<Access>('checking');
   const [choice,setChoice]=useState<'staff'|'member'|null>(null);
-  const [isOwner,setIsOwner]=useState(false);
   const [recoveryMode,setRecoveryMode]=useState(false);
   const [securityRefresh,setSecurityRefresh]=useState(0);
   async function signOut(){
@@ -85,8 +84,6 @@ export default function App() {
       ]);
       if(!alive)return;
       const hasStaff=Boolean(staff.data?.length),hasMember=Boolean(member.data?.length);
-      const owner=Boolean(staff.data?.some(row=>row.role==='owner'));
-      setIsOwner(owner);
       setAccess(hasStaff&&hasMember?'both':hasStaff?'staff':hasMember?'member':'unlinked');
       setChoice(null);
     }
@@ -98,10 +95,7 @@ export default function App() {
   if(!session)return <AdminPortal/>;
   if(access==='checking')return <div className="center"><div className="auth-card">Loading your GymOS workspace…</div></div>;
   if(access==='member'||access==='unlinked')return <MemberPortal session={session}/>;
-  // Non-owner staff and members never receive a workspace selector.
-  if(access==='staff' && !isOwner)return <AdminPortal/>;
-  if(access==='both' && !isOwner)return <MemberPortal session={session}/>;
-  if((access==='both'||access==='staff') && isOwner && choice==='staff')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><AdminPortal/></>;
-  if((access==='both'||access==='staff') && isOwner && choice==='member')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><MemberPortal session={session}/></>;
-  if((access==='both'||access==='staff') && isOwner)return <div className="portal-choice"><div className="portal-choice-card"><div className="brand-mark">G</div><p className="eyebrow">GYMOS ADMIN</p><h1>Choose your workspace</h1><p className="muted">Select Gym Management or the Member Experience.</p><button className="button primary" onClick={()=>setChoice('staff')}>Gym management</button><button className="button secondary" onClick={()=>setChoice('member')}>Member experience</button><button className="text-button" onClick={()=>void signOut()}>Sign out</button></div></div>;
+  if((access==='staff'||access==='both') && choice==='staff')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><AdminPortal/></>;
+  if((access==='staff'||access==='both') && choice==='member')return <><button className="portal-switch" onClick={()=>setChoice(null)}>← Switch workspace</button><MemberPortal session={session}/></>;
+  if(access==='staff'||access==='both')return <div className="portal-choice"><div className="portal-choice-card"><div className="brand-mark">G</div><p className="eyebrow">GYMOS WORKSPACE</p><h1>Choose your workspace</h1><p className="muted">Open gym management or your personal member experience.</p><button className="button primary" onClick={()=>setChoice('staff')}>Gym management</button><button className="button secondary" onClick={()=>setChoice('member')}>Member experience</button><button className="text-button" onClick={()=>void signOut()}>Sign out</button></div></div>;
 }
