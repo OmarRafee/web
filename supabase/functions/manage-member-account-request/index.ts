@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
 
   const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
   const { data: request, error: requestError } = await admin.from('member_account_requests')
-    .select('id,organization_id,user_id,phone_normalized,status')
+    .select('id,organization_id,user_id,phone_normalized,first_name,last_name,status')
     .eq('id', requestId).maybeSingle();
   if (requestError || !request) {
     console.error('Member account request lookup failed:', requestError?.message ?? 'Request not found');
