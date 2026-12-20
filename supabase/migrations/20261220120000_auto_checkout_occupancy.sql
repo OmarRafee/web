@@ -80,7 +80,6 @@ DECLARE
   v_org_id uuid;
   v_capacity integer;
 BEGIN
-  PERFORM public.expire_stale_checkins();
   SELECT b.organization_id,b.capacity INTO v_org_id,v_capacity
   FROM public.branches b WHERE b.id=p_branch_id AND b.is_active;
   IF v_org_id IS NULL THEN
@@ -96,6 +95,8 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'BRANCH_ACCESS_REQUIRED' USING errcode='42501';
   END IF;
+  -- Only a caller already authorized for this branch can trigger expiry work.
+  PERFORM public.expire_stale_checkins();
   RETURN QUERY
   WITH latest_events AS (
     SELECT DISTINCT ON (a.member_id) a.member_id,a.event_type
