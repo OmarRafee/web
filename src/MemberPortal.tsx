@@ -25,27 +25,11 @@ export default function MemberPortal({session}:{session:Session}){
  useEffect(()=>{
   if(!member?.home_branch_id)return;
   const branchId=member.home_branch_id;
-  let active=true;
-  const refreshOccupancy=async()=>{
-   const {data}=await supabase.rpc('get_branch_occupancy',{p_branch_id:branchId});
-   if(active)setOccupancy((data||[])[0]||null);
-  };
-  void refreshOccupancy();
   const channel=supabase.channel('gymos-member-occupancy-'+branchId)
    .on('postgres_changes',{event:'*',schema:'public',table:'attendance_events',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
    .on('postgres_changes',{event:'*',schema:'public',table:'occupancy_snapshots',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
    .subscribe();
   const fallback=window.setInterval(()=>{void refreshOccupancy();},5000);
-  return()=>{active=false;window.clearInterval(fallback);void supabase.removeChannel(channel);};
- },[member?.home_branch_id]);
- useEffect(()=>{
-  if(!member?.home_branch_id)return;
-  const branchId=member.home_branch_id;
-  const channel=supabase.channel('gymos-member-occupancy-'+branchId)
-   .on('postgres_changes',{event:'*',schema:'public',table:'attendance_events',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
-   .on('postgres_changes',{event:'*',schema:'public',table:'occupancy_snapshots',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
-   .subscribe();
-  const fallback=window.setInterval(()=>{void refreshOccupancy();},30000);
   return()=>{window.clearInterval(fallback);void supabase.removeChannel(channel);};
  },[member?.home_branch_id]);
  useEffect(()=>{
