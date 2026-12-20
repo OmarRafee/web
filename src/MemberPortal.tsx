@@ -29,7 +29,7 @@ export default function MemberPortal({session,adminPreview=false}:{session:Sessi
    .on('postgres_changes',{event:'*',schema:'public',table:'attendance_events',filter:'branch_id=eq.'+branchId},()=>{void refreshLiveAttendance();})
    .on('postgres_changes',{event:'*',schema:'public',table:'occupancy_snapshots',filter:'branch_id=eq.'+branchId},()=>{void refreshLiveAttendance();})
    .subscribe();
-  const fallback=window.setInterval(()=>{void refreshLiveAttendance();},30000);
+  const fallback=window.setInterval(()=>{void refreshLiveAttendance();},5000);
   return()=>{window.clearInterval(fallback);void supabase.removeChannel(channel);};
  },[member?.home_branch_id]);
  useEffect(()=>{
@@ -52,10 +52,12 @@ export default function MemberPortal({session,adminPreview=false}:{session:Sessi
   setError('');
   setAccountState(null);
   let linkedMemberId: string | null = null;
-  const approved = await supabase.rpc('claim_approved_member_account');
-  if (!approved.error && approved.data) {
-   linkedMemberId = approved.data as string;
-  } else {
+  const directLink = await supabase.from('member_user_links').select('member_id').eq('user_id',session.user.id).is('revoked_at',null).maybeSingle();
+  if (!directLink.error && directLink.data?.member_id) linkedMemberId = directLink.data.member_id;
+  if (!linkedMemberId) {
+   const approved = await supabase.rpc('claim_approved_member_account');
+   if (!approved.error && approved.data) linkedMemberId = approved.data as string;
+   else {
    const {data:request}=await supabase.from('member_account_requests').select('status,rejection_reason').eq('user_id',session.user.id).order('created_at',{ascending:false}).limit(1).maybeSingle();
    if(request?.status==='pending'){setMember(null);setAccountState('pending');return;}
    if(request?.status==='rejected'){setMember(null);setAccountState('rejected');setError(request.rejection_reason||'Your registration was not approved. Please contact the gym reception.');return;}
@@ -71,6 +73,7 @@ export default function MemberPortal({session,adminPreview=false}:{session:Sessi
     return;
    }
    linkedMemberId = legacyMemberId as string;
+   }
   }
   if(!linkedMemberId){setMember(null);setError('Your approved gym membership could not be loaded. Contact the gym reception.');return;}
   const {data:link,error:le}=await supabase.from('member_user_links').select('member_id').eq('user_id',session.user.id).eq('member_id',linkedMemberId).is('revoked_at',null).maybeSingle();

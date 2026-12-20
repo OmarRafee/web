@@ -1,6 +1,10 @@
 -- Automatically check members out after 90 minutes and keep occupancy current.
 CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
 
+ALTER TABLE public.member_account_requests
+  ADD COLUMN IF NOT EXISTS first_name text,
+  ADD COLUMN IF NOT EXISTS last_name text;
+
 ALTER TABLE public.attendance_events
   DROP CONSTRAINT IF EXISTS attendance_events_source_check;
 ALTER TABLE public.attendance_events
@@ -17,6 +21,7 @@ AS $function$
 DECLARE
   v_expired_count integer := 0;
   v_branch_ids uuid[] := ARRAY[]::uuid[];
+  v_event_ids uuid[] := ARRAY[]::uuid[];
 BEGIN
   WITH latest_events AS (
     SELECT DISTINCT ON (a.member_id)
@@ -40,13 +45,18 @@ BEGIN
       jsonb_build_object('trigger','90_minute_timeout','check_in_event_id',e.id)
     FROM expired_checkins e
     ON CONFLICT (idempotency_key) DO NOTHING
-    RETURNING branch_id
+    RETURNING id,organization_id,branch_id
   )
-  SELECT count(*)::integer,coalesce(array_agg(DISTINCT branch_id),ARRAY[]::uuid[])
-    INTO v_expired_count,v_branch_ids
+  SELECT count(*)::integer,coalesce(array_agg(DISTINCT branch_id),ARRAY[]::uuid[]),coalesce(array_agg(id),ARRAY[]::uuid[])
+    INTO v_expired_count,v_branch_ids,v_event_ids
   FROM inserted;
 
   IF v_expired_count>0 THEN
+    INSERT INTO public.audit_logs(organization_id,branch_id,actor_user_id,action,entity_type,entity_id,reason)
+    SELECT a.organization_id,a.branch_id,NULL,'attendance.auto_check_out','attendance_events',a.id,
+      'Automatically checked out 90 minutes after check-in'
+    FROM public.attendance_events a WHERE a.id=ANY(v_event_ids);
+
     INSERT INTO public.occupancy_snapshots(organization_id,branch_id,inside_count,capacity)
     SELECT b.organization_id,b.id,current_inside.inside_count,b.capacity
     FROM public.branches b
@@ -68,6 +78,18 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.expire_stale_checkins() FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.expire_stale_checkins() TO service_role;
+
+-- Keep existing manual and QR check-in RPCs on the same expiry implementation.
+CREATE OR REPLACE FUNCTION private.auto_checkout_expired_attendance()
+RETURNS integer
+LANGUAGE sql
+VOLATILE
+SECURITY DEFINER
+SET search_path TO ''
+AS $function$
+  SELECT public.expire_stale_checkins();
+$function$;
+REVOKE ALL ON FUNCTION private.auto_checkout_expired_attendance() FROM PUBLIC,anon,authenticated;
 
 CREATE OR REPLACE FUNCTION public.get_branch_occupancy(p_branch_id uuid)
 RETURNS TABLE(inside_count integer,capacity integer,refreshed_at timestamptz)
@@ -112,8 +134,9 @@ $function$;
 DO $block$
 DECLARE v_job_id bigint;
 BEGIN
-  SELECT jobid INTO v_job_id FROM cron.job WHERE jobname='gymos-auto-checkout-90-minutes';
-  IF v_job_id IS NOT NULL THEN PERFORM cron.unschedule(v_job_id); END IF;
+  FOR v_job_id IN SELECT jobid FROM cron.job WHERE jobname IN ('gymos-auto-checkout-every-minute','gymos-auto-checkout-90-minutes') LOOP
+    PERFORM cron.unschedule(v_job_id);
+  END LOOP;
   PERFORM cron.schedule('gymos-auto-checkout-90-minutes','* * * * *','select public.expire_stale_checkins();');
 END;
 $block$;
