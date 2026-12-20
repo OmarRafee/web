@@ -25,6 +25,22 @@ export default function MemberPortal({session}:{session:Session}){
  useEffect(()=>{
   if(!member?.home_branch_id)return;
   const branchId=member.home_branch_id;
+  let active=true;
+  const refreshOccupancy=async()=>{
+   const {data}=await supabase.rpc('get_branch_occupancy',{p_branch_id:branchId});
+   if(active)setOccupancy((data||[])[0]||null);
+  };
+  void refreshOccupancy();
+  const channel=supabase.channel('gymos-member-occupancy-'+branchId)
+   .on('postgres_changes',{event:'*',schema:'public',table:'attendance_events',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
+   .on('postgres_changes',{event:'*',schema:'public',table:'occupancy_snapshots',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
+   .subscribe();
+  const fallback=window.setInterval(()=>{void refreshOccupancy();},5000);
+  return()=>{active=false;window.clearInterval(fallback);void supabase.removeChannel(channel);};
+ },[member?.home_branch_id]);
+ useEffect(()=>{
+  if(!member?.home_branch_id)return;
+  const branchId=member.home_branch_id;
   const channel=supabase.channel('gymos-member-occupancy-'+branchId)
    .on('postgres_changes',{event:'*',schema:'public',table:'attendance_events',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
    .on('postgres_changes',{event:'*',schema:'public',table:'occupancy_snapshots',filter:'branch_id=eq.'+branchId},()=>{void refreshOccupancy();})
@@ -48,10 +64,12 @@ export default function MemberPortal({session}:{session:Session}){
   setError('');
   setAccountState(null);
   let linkedMemberId: string | null = null;
-  const approved = await supabase.rpc('claim_approved_member_account');
-  if (!approved.error && approved.data) {
-   linkedMemberId = approved.data as string;
-  } else {
+  const directLink = await supabase.from('member_user_links').select('member_id').eq('user_id',session.user.id).is('revoked_at',null).maybeSingle();
+  if (!directLink.error && directLink.data?.member_id) linkedMemberId = directLink.data.member_id;
+  if (!linkedMemberId) {
+   const approved = await supabase.rpc('claim_approved_member_account');
+   if (!approved.error && approved.data) linkedMemberId = approved.data as string;
+   else {
    const {data:request}=await supabase.from('member_account_requests').select('status,rejection_reason').eq('user_id',session.user.id).order('created_at',{ascending:false}).limit(1).maybeSingle();
    if(request?.status==='pending'){setMember(null);setAccountState('pending');return;}
    if(request?.status==='rejected'){setMember(null);setAccountState('rejected');setError(request.rejection_reason||'Your registration was not approved. Please contact the gym reception.');return;}
@@ -67,6 +85,7 @@ export default function MemberPortal({session}:{session:Session}){
     return;
    }
    linkedMemberId = legacyMemberId as string;
+   }
   }
   if(!linkedMemberId){setMember(null);setError('Your approved gym membership could not be loaded. Contact the gym reception.');return;}
   const {data:link,error:le}=await supabase.from('member_user_links').select('member_id').eq('user_id',session.user.id).eq('member_id',linkedMemberId).is('revoked_at',null).maybeSingle();
@@ -167,7 +186,7 @@ export default function MemberPortal({session}:{session:Session}){
  
  return <div className="member-shell">{navOpen&&<button type="button" className="member-nav-scrim" aria-label="Close navigation" onClick={()=>setNavOpen(false)}/>}<aside className={`member-sidebar ${navOpen?'open':''}`}><div className="member-brand"><span className="member-mark">G</span><span>{gym}<small>MEMBER SPACE</small></span></div><div className="member-identity"><b>{member.first_name} {member.last_name}</b><small>MEMBER · {member.member_number}</small></div><nav>{pages.map(p=><button key={p} className={page===p?'member-nav active':'member-nav'} onClick={()=>{setPage(p);setNavOpen(false);}}>{p}</button>)}</nav><button className="member-signout" onClick={()=>void signOut()}>Sign out</button></aside>
  <main className="member-main"><header className="member-top"><button type="button" className="member-menu-button" aria-label="Open navigation" aria-expanded={navOpen} onClick={()=>setNavOpen(v=>!v)}>{navOpen?'×':'☰'}</button><div><span style={small}>{gym.toUpperCase()} · MEMBER PORTAL</span><h1>{page}</h1></div><span>{displayEgyptianPhone(session.user.phone)}</span></header><div className="member-content">{notice&&<div className="member-message">{notice}</div>}{error&&<div className="member-error">{error}</div>}
- {page==='Home'&&<><div className="member-welcome"><div><span style={small}>YOUR TRAINING STARTS HERE</span><h2>Welcome back, {member.first_name}.</h2><p>Here’s your gym at a glance.</p></div><b>LIVE GYM DATA</b></div><div className="member-stats"><div style={box}><small>ACTIVE MEMBERSHIP</small><strong>{active?.membership_plans?.name||'No active plan'}</strong><p>{active?'Ends '+date(active.ends_at):'Contact your gym team'}</p></div><div style={box}><small>INSIDE RIGHT NOW</small><strong>{pct===null?'—':pct+'%'}</strong><p>{pct===null?'Capacity not configured':'of branch capacity'}</p></div><div style={box}><small>VISIT DAYS</small><strong>{attendanceDays.size}</strong><p>Recorded attendance days</p></div></div><div className="member-grid"><div style={{display:'grid',gap:16}}>{card('Gym updates',updates.slice(0,3).map(x=><div className="member-list-row" key={x.id}><b>{x.title}</b><p>{x.body}</p></div>))}{card('Upcoming classes',classes.slice(0,3).map(x=><div className="member-list-row" key={x.id}><b>{x.title}</b><p style={muted}>{date(x.starts_at)} · {x.branches?.name||gym}</p></div>))}</div><div style={{display:'grid',gap:16}}>{card('Your membership',active?<><b>{active.membership_plans?.name}</b><p style={muted}>Valid through {date(active.ends_at)}</p></>:<p style={muted}>No active membership.</p>)}{card('Quick access',pages.slice(1).map(p=><button key={p} style={{...secondary,margin:'4px'}} onClick={()=>setPage(p)}>{p}</button>))}</div></div></>}
+ {page==='Home'&&<><div className="member-welcome"><div><span style={small}>YOUR TRAINING STARTS HERE</span><h2>Welcome back, {member.first_name}.</h2><p>Here’s your gym at a glance.</p></div><b>LIVE GYM DATA</b></div><div className="member-stats"><div style={box}><small>ACTIVE MEMBERSHIP</small><strong>{active?.membership_plans?.name||'No active plan'}</strong><p>{active?'Ends '+date(active.ends_at):'Contact your gym team'}</p></div><div style={box}><small>INSIDE RIGHT NOW</small><strong>{pct===null?'—':pct+'%'}</strong><p>{pct===null?'Capacity not configured':`${occupancy?.inside_count ?? 0} members inside`}</p></div><div style={box}><small>VISIT DAYS</small><strong>{attendanceDays.size}</strong><p>Recorded attendance days</p></div></div><div className="member-grid"><div style={{display:'grid',gap:16}}>{card('Gym updates',updates.slice(0,3).map(x=><div className="member-list-row" key={x.id}><b>{x.title}</b><p>{x.body}</p></div>))}{card('Upcoming classes',classes.slice(0,3).map(x=><div className="member-list-row" key={x.id}><b>{x.title}</b><p style={muted}>{date(x.starts_at)} · {x.branches?.name||gym}</p></div>))}</div><div style={{display:'grid',gap:16}}>{card('Your membership',active?<><b>{active.membership_plans?.name}</b><p style={muted}>Valid through {date(active.ends_at)}</p></>:<p style={muted}>No active membership.</p>)}{card('Quick access',pages.slice(1).map(p=><button key={p} style={{...secondary,margin:'4px'}} onClick={()=>setPage(p)}>{p}</button>))}</div></div></>}
  {page==='Membership'&&<div className="member-grid"><div>{card('Membership history',memberships.map(m=><div className="member-list-row" key={m.id}><b>{m.membership_plans?.name||'Gym plan'} · {m.status}</b><p style={muted}>{date(m.starts_at)} – {date(m.ends_at)}</p>{m.status==='active'&&<><select style={field} value={freezeDays} onChange={e=>setFreezeDays(Number(e.target.value))}><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select>{action('Freeze plan',()=>void run(()=>supabase.rpc('freeze_my_membership',{p_membership_id:m.id,p_days:freezeDays}),'Membership frozen.'))}</>}{m.status==='frozen'&&action('Resume membership',()=>void run(()=>supabase.rpc('resume_my_membership',{p_membership_id:m.id}),'Membership resumed.'))}</div>))}</div><div>{card('Available plans',plans.map(p=><div className="member-list-row" key={p.id}><b>{p.name} · {money(p.price_minor,p.currency)}</b><p style={muted}>{p.duration_days} days · {p.guest_passes_per_period} guest passes · {p.freeze_days_per_period} freeze days</p><p style={muted}>{p.description}</p></div>))}<p style={muted}>To purchase or change a plan, contact your gym front desk. Online payments are not enabled in this pilot.</p></div></div>}
  {page==='Classes'&&<div className="member-grid"><div>{card('Your bookings',bookings.map(b=><div className="member-list-row" key={b.id}><b>{b.classes?.title||'Class'}</b><p style={muted}>{b.classes?.starts_at?date(b.classes.starts_at):'Schedule unavailable'}</p>{action('Cancel booking',()=>void run(()=>supabase.rpc('cancel_class_booking',{p_booking_id:b.id}),'Booking cancelled.'),true)}</div>))}</div><div>{card('Upcoming sessions',classes.map(c=><div className="member-list-row" key={c.id}><b>{c.title}</b><p style={muted}>{date(c.starts_at)} · {c.class_types?.name||'Session'}</p><p style={muted}>Coach: {c.trainers?.display_name||'Gym team'} · {c.branches?.name||gym}</p>{action('Book a spot',()=>void run(()=>supabase.rpc('book_class',{p_class_id:c.id}),'Class booked.'))}</div>))}</div></div>}
  {page==='Progress'&&<div className="member-grid"><div>{card('Log a workout',<>{<label style={small}>EXERCISE<select style={field} value={workout.id} onChange={e=>setWorkout(v=>({...v,id:e.target.value}))}>{exercises.map(x=><option key={x.id} value={x.id}>{x.name} · {x.muscle_group}</option>)}</select></label>}{input('Weight (kg)',workout.weight,v=>setWorkout(x=>({...x,weight:v})),'40','number')}{input('Reps',workout.reps,v=>setWorkout(x=>({...x,reps:v})),'10','number')}{input('Sets',workout.sets,v=>setWorkout(x=>({...x,sets:v})),'3','number')}{action('Save workout',()=>void run(()=>supabase.from('workout_logs').insert({organization_id:member.organization_id,member_id:member.id,exercise_id:workout.id,weight_kg:Number(workout.weight),reps:Number(workout.reps),sets:Number(workout.sets)}),'Workout saved.'))}</>)}{card('Workout history',workouts.map(w=><div className="member-list-row" key={w.id}><b>{w.workout_exercises?.name||'Exercise'}</b><p style={muted}>{date(w.performed_at)} · {w.weight_kg} kg × {w.reps} reps × {w.sets} sets</p></div>))}</div><div>{card('Attendance history',<><div className="member-stats compact"><div><strong>{attendanceDays.size}</strong><small>VISIT DAYS</small></div><div><strong>{attendance.filter(x=>x.event_type==='check_in').length}</strong><small>CHECK-INS</small></div></div>{attendance.slice(0,40).map(x=><div className="member-list-row" key={x.id}><b>{x.event_type.replace('_',' ')}</b><p style={muted}>{new Date(x.occurred_at).toLocaleString()}</p></div>)}</>)}</div></div>}
