@@ -490,7 +490,7 @@ export default function Dashboard() {
       if (emailLogin.error) {
         const legacyLogin = await supabase.auth.signInWithPassword({ phone: normalizedPhone, password });
         if (legacyLogin.error) {
-          setNotice({ kind: 'bad', text: 'Incorrect mobile number or password. New member accounts must be created by gym staff and approved by an administrator.' });
+          setNotice({ kind: 'bad', text: 'Incorrect mobile number or password. New member accounts must be approved by a gym administrator before sign-in.' });
           return;
         }
       }
@@ -920,7 +920,7 @@ export default function Dashboard() {
   if (!session) return <main className="center"><form className="auth-card" onSubmit={signIn}>
     <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p>
     <h1>Welcome back</h1>
-    <p className="muted">{isSignup ? 'Create an account with your Egyptian mobile number. Gym staff must approve it; if your member record is not created yet, staff will add it before approval. No SMS code is sent.' : 'Sign in with your mobile number and password. The existing admin email also works.'}</p>
+    <p className="muted">{isSignup ? 'Create an account with your name and Egyptian mobile number. Gym staff must approve it; if no member record exists yet, GymOS will create one automatically. No SMS code is sent.' : 'Sign in with your mobile number and password. The existing admin email also works.'}</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     {isSignup && <>
       <label>First name<input type="text" autoComplete="given-name" maxLength={80} required value={signupFirstName} onChange={e => setSignupFirstName(e.target.value)} /></label>
@@ -943,7 +943,7 @@ export default function Dashboard() {
   const activeCount = stats.activeMemberships;
   const nav = (id: typeof activePage, label: string, icon: string) => <a className={`nav-item ${activePage === id ? 'selected' : ''}`} href={`#${id}`} onClick={(event) => { event.preventDefault(); setActivePage(id); setMobileNavOpen(false); }}><span>{icon}</span><span>{label}</span>{id === 'members' && <b>{members.length}</b>}</a>;
   const liveOccupancy = stats.inside === null ? 'No feed' : stats.capacity
-    ? `${Math.max(0, Math.min(100, Math.round((stats.inside / stats.capacity) * 100)))}%`
+    ? `${Math.max(0, Math.min(100, (stats.inside / stats.capacity) * 100)).toFixed(1)}%`
     : 'No capacity data';
   return <main className="layout">
     {mobileNavOpen && <button type="button" aria-label="Close navigation" className="mobile-nav-scrim" onClick={() => setMobileNavOpen(false)} />}<aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}><a className="brand" href="#"><span className="brand-mark">G</span><span>gymOS<small>FITNESS CLUB</small></span></a><p className="nav-title">WORKSPACE</p>{nav('overview','Overview','◫')}{nav('members','Members','♙')}{nav('attendance','Attendance','◷')}{nav('classes','Classes','▦')}{nav('coaches','Coaches','♟')}{nav('operations','Finance & PT','£')}{nav('invitations','Guest invitations','♧')}{nav('feedback','Member feedback','✎')}{nav('inbody','InBody','◈')}<p className="nav-title">SETTINGS</p>{nav('entry','Entry settings','▣')}{nav('capacity','Branch capacity','▤')}{nav('member-settings','Guest settings','♧')}{nav('announcements','Announcements','✎')}{nav('plans','Membership plans','▧')}{nav('admins','Admin access','♙')}<div className="sidebar-bottom"><p>Running locally on your computer. Member data stays in your Supabase project.</p><button className="text-button" onClick={signOut}>Sign out</button></div></aside>
