@@ -468,7 +468,7 @@ export default function Dashboard() {
       if (emailLogin.error) {
         const legacyLogin = await supabase.auth.signInWithPassword({ phone: normalizedPhone, password });
         if (legacyLogin.error) {
-          setNotice({ kind: 'bad', text: 'Incorrect mobile number or password. New member accounts must be created by gym staff and approved by an administrator.' });
+          setNotice({ kind: 'bad', text: 'Incorrect mobile number or password. New member accounts must be approved by a gym administrator before sign-in.' });
           return;
         }
       }
@@ -898,7 +898,7 @@ export default function Dashboard() {
   if (!session) return <main className="center"><form className="auth-card" onSubmit={signIn}>
     <div className="brand-mark">G</div><p className="eyebrow">LOCAL GYM OPERATIONS</p>
     <h1>Welcome back</h1>
-    <p className="muted">{isSignup ? 'Create an account with your Egyptian mobile number. Gym staff must approve it; if your member record is not created yet, staff will add it before approval. No SMS code is sent.' : 'Sign in with your mobile number and password. The existing admin email also works.'}</p>
+    <p className="muted">{isSignup ? 'Create an account with your name and Egyptian mobile number. Gym staff must approve it; if no member record exists yet, GymOS will create one automatically. No SMS code is sent.' : 'Sign in with your mobile number and password. The existing admin email also works.'}</p>
     {notice && <p className={`notice ${notice.kind}`}>{notice.text}</p>}
     {isSignup && <>
       <label>First name<input type="text" autoComplete="given-name" maxLength={80} required value={signupFirstName} onChange={e => setSignupFirstName(e.target.value)} /></label>
